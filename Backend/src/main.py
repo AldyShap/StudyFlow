@@ -13,6 +13,7 @@ from notes_router import router as router_notes
 from dashboard_router import router as router_dashboard
 from calendar_router import router as router_calendar
 from notifications_router import router as router_notifications
+from graph_router import router as router_graph
 from notifications_scheduler import scheduler_loop
 from database import async_session_maker
 
@@ -43,6 +44,7 @@ app.include_router(router_notes)
 app.include_router(router_dashboard)
 app.include_router(router_calendar)
 app.include_router(router_notifications)
+app.include_router(router_graph)
 
 @app.get("/")
 def root():

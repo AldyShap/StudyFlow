@@ -15,8 +15,9 @@ from src.models import (
     ProjectORM, 
     MonthGoalORM, 
     NoteORM, 
-    NodeLinkORM, 
-    TaskActivityORM
+    NodeLinkORM,
+    TaskActivityORM,
+    GraphRelationshipORM,
 )
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
