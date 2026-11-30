@@ -1,0 +1,90 @@
+.overall-Info {
+  display: flex;
+  flex-direction: column;
+  width: 270px;
+  border: none;
+  border-radius: 20px;
+  background-color: #272626;
+  padding: 8px;
+  margin: 10px;
+  gap: 10px;
+  height: auto;
+}
+
+.description {
+    display: flex;
+    gap: 10px;
+}
+
+.tasks-done {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+
+}
+.tasks-description {
+    display: flex;
+    text-align: center;
+    width: 50px;
+    font-size: 10px;
+    font-family: sans-serif;
+    justify-content: center;
+}
+
+.projects-stopped {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.project-description {
+   display: flex;
+    text-align: center;
+    width: 60px;
+    font-size: 10px;
+    font-family: sans-serif;
+    justify-content: center;
+}
+
+.progress-bar-container {
+  display: flex;
+  width: 100%;
+  height: 8px; /* Высота линии */
+  background-color: #2a2a2a; /* Цвет фона, если есть пустые места */
+  border-radius: 4px;
+  overflow: hidden; /* Чтобы углы сегментов скруглялись внутри контейнера */
+  gap: 2px; /* Небольшой отступ между сегментами (опционально) */
+}
+
+.segment {
+  height: 100%;
+}
+
+.yellow { background-color: #ffc107; }
+.pink { background-color: #e91e63; }
+.purple { background-color: #673ab7; }
+
+
+.numbers {
+  display: flex;
+  padding: 5px;
+  font-size: 10px;
+  color: #272626;
+  gap: 10px;
+}
+
+.number {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: none;
+  background-color: #673ab7;
+  border-radius: 15px;
+  width: 33%;
+  
+}
+
+.number h1 {
+  font-size: 35px;
+  color: #272626
+}

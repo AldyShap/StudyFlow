@@ -1,0 +1,43 @@
+.month-goals-page { max-width: 82rem; margin: 0 auto; }
+.month-goals-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 1.25rem; margin-bottom: 1.6rem; }
+.month-goals-header h1 { margin: .2rem 0 .55rem; font-size: clamp(2rem, 4vw, 2.75rem); letter-spacing: -.05em; }
+.month-goals-header p:not(.eyebrow) { margin: 0; color: var(--color-muted); }
+.month-goals-summary { display: grid; grid-template-columns: minmax(12rem, 1.5fr) repeat(4, minmax(7rem, 1fr)); gap: .75rem; margin-bottom: 1.25rem; }
+.month-goals-summary-main, .month-goals-stat { min-width: 0; padding: 1rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.month-goals-summary-main label, .month-goals-stat span { display: block; color: var(--color-muted); font-size: .82rem; }
+.month-goals-summary-main input { display: block; max-width: 100%; margin-top: .35rem; padding: .35rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); color: var(--color-text); }
+.month-goals-summary-main h2 { margin: .6rem 0 0; font-size: 1rem; text-transform: capitalize; }
+.month-goals-stat strong { display: block; margin-bottom: .25rem; font-size: 1.5rem; }
+.month-goals-overall .month-goal-progress-track { margin-top: .75rem; }
+.month-goals-toolbar { display: grid; grid-template-columns: minmax(12rem, 1fr) repeat(4, minmax(8rem, auto)); gap: .65rem; margin-bottom: 1.25rem; }
+.month-goals-toolbar input, .month-goals-toolbar select, .month-goal-field input, .month-goal-field textarea, .month-goal-field select, .month-goal-status-control select { width: 100%; min-height: 2.65rem; padding: .6rem .7rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); }
+.month-goals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+.month-goal-card { display: flex; min-width: 0; flex-direction: column; padding: 1.15rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-panel); }
+.month-goal-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .7rem; }
+.month-goal-card-heading h2 { margin: 0; overflow-wrap: anywhere; font-size: 1.1rem; }
+.month-goal-card-actions { display: flex; flex: 0 0 auto; gap: .4rem; }
+.month-goal-card-actions .secondary-button, .month-goal-delete { min-height: 2rem; padding: .35rem .55rem; font-size: .8rem; }
+.month-goal-delete { border: 1px solid color-mix(in srgb, #ff8391, transparent 55%); border-radius: var(--radius-sm); background: transparent; color: #ff9aa5; cursor: pointer; }
+.month-goal-status { display: inline-flex; margin-top: .45rem; padding: .2rem .55rem; border-radius: 999px; background: var(--color-surface-raised); color: var(--color-muted); font-size: .75rem; }
+.month-goal-status.status-completed { background: color-mix(in srgb, #55d98c, transparent 84%); color: #55d98c; }
+.month-goal-status.status-cancelled { color: #ff9aa5; }
+.month-goal-description { margin: 1rem 0; color: var(--color-muted); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.month-goal-meta { display: flex; flex-wrap: wrap; gap: .4rem .85rem; margin-top: auto; color: var(--color-muted); font-size: .78rem; }
+.month-goal-progress-label { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: 1rem; color: var(--color-muted); font-size: .85rem; }
+.month-goal-progress-label label { display: flex; align-items: center; gap: .5rem; }
+.month-goal-progress-label input { width: 7rem; accent-color: var(--color-accent); }
+.month-goal-progress-track { overflow: hidden; height: .45rem; border-radius: 999px; background: var(--color-surface-raised); }
+.month-goal-progress-track > div { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--color-accent), var(--color-pink)); transition: width 180ms ease; }
+.month-goal-status-control { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: .9rem; color: var(--color-muted); font-size: .82rem; }
+.month-goal-status-control select { width: auto; min-height: 2.15rem; padding: .35rem .55rem; }
+.month-goal-form { display: grid; gap: .9rem; max-width: 48rem; margin: 0 0 1.25rem; padding: 1.25rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
+.month-goal-form h2 { margin: 0; font-size: 1.2rem; }
+.month-goal-field { display: grid; gap: .4rem; color: var(--color-muted); font-size: .88rem; }
+.month-goal-field textarea { resize: vertical; }
+.month-goal-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.month-goal-form-actions { display: flex; justify-content: flex-end; gap: .55rem; }
+.month-goals-state { padding: clamp(1.5rem, 4vw, 2.25rem); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); color: var(--color-muted); }
+.month-goals-state h2 { margin: 0 0 .5rem; color: var(--color-text); font-size: 1.2rem; }
+.month-goals-state p { margin: 0 0 1rem; }
+@media (max-width: 850px) { .month-goals-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); } .month-goals-summary-main { grid-column: 1 / -1; } .month-goals-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); } .month-goals-toolbar input[type="search"] { grid-column: 1 / -1; } }
+@media (max-width: 600px) { .month-goals-header { align-items: flex-start; flex-direction: column; } .month-goals-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .month-goals-summary-main { grid-column: 1 / -1; } .month-goal-card-heading { flex-direction: column; } .month-goal-form-row { grid-template-columns: 1fr; } }
