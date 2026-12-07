@@ -1,6 +1,7 @@
 import { apiRequest } from '../../lib/api/client'
 
 export const GRAPH_PAGE_SIZE = 250
+export const GRAPH_EDGE_PAGE_SIZE = 500
 
 function uniqueById(items = []) {
   const unique = new Map()
@@ -25,7 +26,8 @@ function normalizeNode(node) {
 function normalizeEdges(edges, nodeIds) {
   const unique = new Map()
   for (const edge of edges) {
-    if (!edge?.id || !nodeIds.has(edge.source) || !nodeIds.has(edge.target)) continue
+    if (!edge?.id || !edge?.source || !edge?.target
+      || (nodeIds && (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)))) continue
     if (!unique.has(String(edge.id))) unique.set(String(edge.id), { ...edge, id: String(edge.id) })
   }
   return [...unique.values()]
@@ -46,6 +48,22 @@ export async function getGraphPage({ limit = GRAPH_PAGE_SIZE, offset = 0, signal
   const nodeIds = new Set(page.nodes.map((node) => node.id))
   page.edges = normalizeEdges(Array.isArray(result?.edges) ? result.edges : [], nodeIds)
   return page
+}
+
+export async function getGraphEdgesPage({ nodeIds, limit = GRAPH_EDGE_PAGE_SIZE, cursor = null, signal } = {}) {
+  const body = { node_ids: nodeIds, limit }
+  if (cursor) body.cursor = cursor
+  const result = await apiRequest('/graph/edges/query', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    signal,
+  })
+  return {
+    edges: normalizeEdges(Array.isArray(result?.edges) ? result.edges : []),
+    hasMore: Boolean(result?.has_more),
+    nextCursor: result?.next_cursor ?? null,
+    limit: result?.limit ?? limit,
+  }
 }
 
 export function getGraphNodeDetails(nodeId, { signal } = {}) {

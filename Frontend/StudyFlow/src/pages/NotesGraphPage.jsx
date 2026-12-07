@@ -13,9 +13,11 @@ export default function NotesGraphPage() {
   const canvasRef = useRef(null)
   const [selectedNodeId, setSelectedNodeId] = useState(null)
   const [selectedNodeData, setSelectedNodeData] = useState(null)
-  const { page, offset, loadState, loadError, reload, loadNext, loadPrevious } = useGraphData()
-  const nodes = page?.nodes ?? []
-  const edges = page?.edges ?? []
+  const {
+    page, currentPageState, nodes, renderEdges, totalNodes, offset,
+    loadState, loadError, retry, loadNext, loadPrevious,
+  } = useGraphData()
+  const edges = renderEdges
   const canvasSelectionId = nodes.some((node) => node.id === selectedNodeId) ? selectedNodeId : null
   const selectedNode = nodes.find((node) => node.id === selectedNodeId)
     ?? (selectedNodeData?.id === selectedNodeId ? selectedNodeData : null)
@@ -56,7 +58,7 @@ export default function NotesGraphPage() {
           <div><p className="eyebrow">Пространство знаний</p><h1 id="graph-title">Граф знаний</h1></div>
           <Link className="secondary-button graph-back-link" to="/notes">К заметкам</Link>
         </header>
-        <GraphLoadState state={loadState} message={loadError} onRetry={reload} />
+        <GraphLoadState state={loadState} message={loadError} onRetry={retry} />
       </section>
     )
   }
@@ -73,9 +75,6 @@ export default function NotesGraphPage() {
     )
   }
 
-  const firstVisible = offset + 1
-  const lastVisible = offset + nodes.length
-
   return (
     <section className="knowledge-graph-page" aria-labelledby="graph-title">
       <header className="knowledge-graph-header">
@@ -87,8 +86,8 @@ export default function NotesGraphPage() {
       <div className="graph-toolbar" aria-label="Инструменты графа">
         <div className="graph-toolbar-summary">
           <span className="graph-live-indicator" />
-          <strong>{page.totalNodes}</strong> элементов
-          <span className="graph-toolbar-range">Показаны {firstVisible}–{lastVisible}</span>
+          <strong>{totalNodes}</strong> элементов
+          <span className="graph-toolbar-range">Загружено {nodes.length} из {totalNodes}</span>
         </div>
         <div className="graph-toolbar-actions">
           <button className="graph-icon-button" type="button" aria-label="Уменьшить" title="Уменьшить"
@@ -99,14 +98,34 @@ export default function NotesGraphPage() {
           <button className="graph-toolbar-button" type="button" onClick={() => canvasRef.current?.resetSimulation()}>Сбросить</button>
           <div className="graph-page-controls" aria-label="Страницы графа">
             <button className="graph-icon-button" type="button" aria-label="Предыдущая страница"
-              disabled={offset === 0} onClick={() => { selectNode(null); loadPrevious() }}>‹</button>
+              disabled={offset === 0} onClick={loadPrevious}>‹</button>
             <button className="graph-icon-button" type="button" aria-label="Следующая страница"
-              disabled={!page.hasMore} onClick={() => { selectNode(null); loadNext() }}>›</button>
+              disabled={!page?.hasMore || currentPageState?.edgeStatus !== 'ready'}
+              onClick={loadNext}>›</button>
           </div>
         </div>
       </div>
 
-      {page.edgesTruncated && <p className="graph-limit-notice" role="status">Для этой страницы связей очень много: показана часть рёбер.</p>}
+      {currentPageState?.nodeStatus === 'loading' && nodes.length > 0 && (
+        <p className="graph-limit-notice" role="status">Загружаем следующую страницу узлов…</p>
+      )}
+      {currentPageState?.edgeStatus === 'loading' && (
+        <p className="graph-limit-notice" role="status">
+          Загружаем связи… Получено страниц связей: {currentPageState.edgePagesLoaded}
+        </p>
+      )}
+      {currentPageState?.nodeStatus === 'error' && nodes.length > 0 && (
+        <div className="graph-limit-notice" role="alert">
+          <span>{currentPageState.nodeError}</span>{' '}
+          <button className="graph-inspector-retry" type="button" onClick={retry}>Повторить загрузку страницы</button>
+        </div>
+      )}
+      {currentPageState?.edgeStatus === 'error' && (
+        <div className="graph-limit-notice" role="alert">
+          <span>Не удалось полностью загрузить связи: {currentPageState.edgeError}</span>{' '}
+          <button className="graph-inspector-retry" type="button" onClick={retry}>Повторить</button>
+        </div>
+      )}
 
       <div className="graph-workspace">
         <div className="graph-canvas-panel">
@@ -123,7 +142,9 @@ export default function NotesGraphPage() {
           projectProgress={nodeDetails.projectProgress} relatedNodes={relatedNodes} edges={detailEdges}
           onSelectRelated={selectNode} onRetryDetails={nodeDetails.retry} />
       </div>
-      {page.hasMore && <p className="graph-page-hint">Граф разбит на страницы по {page.limit} элементов. Перейдите дальше, чтобы просмотреть остальные.</p>}
+      {page?.hasMore && <p className="graph-page-hint">
+        Узлы загружаются страницами по {page.limit}; добавление следующей страницы сохранит уже загруженные узлы и связи.
+      </p>}
     </section>
   )
 }

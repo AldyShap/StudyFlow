@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import GraphCanvas from './GraphCanvas'
 import GraphInspector from './GraphInspector'
@@ -7,11 +7,18 @@ import GraphLoadState from './GraphLoadState'
 import { useGraphSimulation } from './useGraphSimulation'
 import NotesGraphPage from '../../pages/NotesGraphPage'
 
-vi.mock('./graphApi', () => ({ GRAPH_PAGE_SIZE: 250, getGraphPage: vi.fn(), getGraphNodeDetails: vi.fn() }))
+vi.mock('./graphApi', () => ({
+  GRAPH_PAGE_SIZE: 250,
+  GRAPH_EDGE_PAGE_SIZE: 500,
+  getGraphPage: vi.fn(),
+  getGraphEdgesPage: vi.fn(),
+  getGraphNodeDetails: vi.fn(),
+}))
 vi.mock('../projects/projectsApi', () => ({ getProjectProgress: vi.fn() }))
 vi.mock('../notes/notesApi', () => ({ getNotes: vi.fn() }))
 
-import { getGraphNodeDetails, getGraphPage } from './graphApi'
+import { getGraphEdgesPage, getGraphNodeDetails, getGraphPage } from './graphApi'
+import { useGraphData } from './useGraphData'
 import { getProjectProgress } from '../projects/projectsApi'
 import { getNotes } from '../notes/notesApi'
 import NotesPage from '../../pages/NotesPage'
@@ -32,7 +39,10 @@ function LocationProbe() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
+  getGraphPage.mockReset()
+  getGraphEdgesPage.mockReset()
+  getGraphEdgesPage.mockResolvedValue({ edges: [], hasMore: false, nextCursor: null, limit: 500 })
   getGraphNodeDetails.mockImplementation(async (id) => ({ node: { ...node, id }, related_nodes: [], edges: [] }))
   getProjectProgress.mockResolvedValue(null)
   getNotes.mockResolvedValue([])
@@ -237,5 +247,178 @@ describe('Knowledge Graph frontend', () => {
     fireEvent.click(screen.getByRole('button', { name: /Открыть элемент/ }))
     expect(await screen.findByRole('heading', { name: 'Source note' })).toBeTruthy()
     expect(screen.getByText('Body with [[Target note]]', { selector: 'p' })).toBeTruthy()
+  })
+
+  it('accumulates nodes and all edge pages while retaining dangling edges until their endpoint loads', async () => {
+    const firstNode = { ...node, id: 'note:21', type: 'note', title: 'Page one note' }
+    const duplicateFirstNode = { ...firstNode, title: 'Duplicate page one note' }
+    const secondNode = { ...node, id: 'project:22', type: 'project', title: 'Page two project' }
+    const crossPageEdge = { id: 'edge-cross', source: firstNode.id, target: secondNode.id, type: 'references', directed: true }
+    const secondEdge = { id: 'edge-second', source: firstNode.id, target: secondNode.id, type: 'related_to', directed: false }
+    getGraphPage
+      .mockResolvedValueOnce({ ...loadedPage, nodes: [firstNode, duplicateFirstNode], hasMore: true, totalNodes: 2, offset: 0 })
+      .mockResolvedValueOnce({ ...loadedPage, nodes: [secondNode, secondNode], hasMore: false, totalNodes: 2, offset: 2 })
+    getGraphEdgesPage
+      .mockResolvedValueOnce({ edges: [crossPageEdge], hasMore: true, nextCursor: 'edge-cursor-1', limit: 500 })
+      .mockResolvedValueOnce({ edges: [crossPageEdge, secondEdge], hasMore: false, nextCursor: null, limit: 500 })
+      .mockResolvedValueOnce({ edges: [crossPageEdge], hasMore: false, nextCursor: null, limit: 500 })
+
+    const { result } = renderHook(() => useGraphData())
+    await waitFor(() => expect(result.current.currentPageState?.edgeStatus).toBe('ready'))
+
+    expect(result.current.canonicalGraph.nodes.size).toBe(1)
+    expect(result.current.canonicalGraph.edges.size).toBe(2)
+    expect(result.current.renderEdges).toHaveLength(0)
+    expect(getGraphEdgesPage).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      nodeIds: [firstNode.id], cursor: null, limit: 500, signal: expect.any(AbortSignal),
+    }))
+    expect(getGraphEdgesPage).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      nodeIds: [firstNode.id], cursor: 'edge-cursor-1', limit: 500,
+    }))
+
+    act(() => result.current.loadNext())
+    await waitFor(() => expect(result.current.offset).toBe(2))
+    await waitFor(() => expect(result.current.currentPageState?.edgeStatus).toBe('ready'))
+    expect(result.current.canonicalGraph.nodes.size).toBe(2)
+    expect(result.current.canonicalGraph.edges.size).toBe(2)
+    expect(result.current.canonicalGraph.nodes.get(firstNode.id).title).toBe('Page one note')
+    expect(result.current.renderEdges).toHaveLength(2)
+  })
+
+  it('draws a cross-page edge only after both endpoint nodes are loaded', async () => {
+    const firstNode = { ...node, id: 'note:25', type: 'note', title: 'Canvas source' }
+    const secondNode = { ...node, id: 'project:26', type: 'project', title: 'Canvas target' }
+    const crossPageEdge = { id: 'edge-canvas', source: firstNode.id, target: secondNode.id, type: 'references', directed: true }
+    getGraphPage
+      .mockResolvedValueOnce({ ...loadedPage, nodes: [firstNode], hasMore: true, totalNodes: 2, offset: 0 })
+      .mockResolvedValueOnce({ ...loadedPage, nodes: [secondNode], hasMore: false, totalNodes: 2, offset: 1 })
+    getGraphEdgesPage.mockResolvedValue({ edges: [crossPageEdge], hasMore: false, nextCursor: null, limit: 500 })
+
+    render(
+      <MemoryRouter initialEntries={['/notes/graph']}>
+        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('button', { name: 'Заметка: Canvas source' })).toBeTruthy()
+    expect(document.querySelector('[data-edge-type="references"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Следующая страница' }))
+    expect(await screen.findByRole('button', { name: 'Проект: Canvas target' })).toBeTruthy()
+    await waitFor(() => expect(document.querySelector('[data-edge-type="references"]')).toBeTruthy())
+  })
+
+  it('does not refetch or duplicate cached pages when navigating back and forward', async () => {
+    const firstNode = { ...node, id: 'note:31', type: 'note', title: 'Cached note' }
+    const secondNode = { ...node, id: 'task:32', title: 'Cached task' }
+    getGraphPage
+      .mockResolvedValueOnce({ ...loadedPage, nodes: [firstNode], totalNodes: 2, hasMore: true, offset: 0 })
+      .mockResolvedValueOnce({ ...loadedPage, nodes: [secondNode], totalNodes: 2, hasMore: false, offset: 1 })
+    getGraphEdgesPage.mockResolvedValue({
+      edges: [{ id: 'edge-cached', source: firstNode.id, target: secondNode.id, type: 'references', directed: true }],
+      hasMore: false, nextCursor: null, limit: 500,
+    })
+    const { result } = renderHook(() => useGraphData())
+    await waitFor(() => expect(result.current.currentPageState?.edgeStatus).toBe('ready'))
+    act(() => result.current.loadNext())
+    await waitFor(() => expect(result.current.offset).toBe(1))
+    await waitFor(() => expect(result.current.currentPageState?.edgeStatus).toBe('ready'))
+    act(() => result.current.loadPrevious())
+    await waitFor(() => expect(result.current.offset).toBe(0))
+    act(() => result.current.loadNext())
+    await waitFor(() => expect(result.current.offset).toBe(1))
+
+    expect(getGraphPage).toHaveBeenCalledTimes(2)
+    expect(getGraphEdgesPage).toHaveBeenCalledTimes(2)
+    expect(result.current.canonicalGraph.nodes.size).toBe(2)
+    expect(result.current.canonicalGraph.edges.size).toBe(1)
+  })
+
+  it('preserves the loaded graph when the next node page fails', async () => {
+    const firstNode = { ...node, id: 'note:41', type: 'note', title: 'Still available' }
+    getGraphPage.mockResolvedValueOnce({ ...loadedPage, nodes: [firstNode], totalNodes: 2, hasMore: true, offset: 0 })
+      .mockRejectedValueOnce(new Error('Next page failed'))
+    render(
+      <MemoryRouter initialEntries={['/notes/graph']}>
+        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('button', { name: 'Заметка: Still available' })).toBeTruthy()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Следующая страница' }).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Следующая страница' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Next page failed')
+    expect(screen.getByRole('button', { name: 'Заметка: Still available' })).toBeTruthy()
+    expect(screen.getByText('Загружено 1 из 2')).toBeTruthy()
+  })
+
+  it('keeps partially loaded edges and retries edge pagination without reloading nodes', async () => {
+    const firstNode = { ...node, id: 'note:51', type: 'note', title: 'Retry source' }
+    const secondNode = { ...node, id: 'note:52', type: 'note', title: 'Retry target' }
+    const edge = { id: 'edge-retry', source: firstNode.id, target: secondNode.id, type: 'references', directed: true }
+    getGraphPage.mockResolvedValueOnce({ ...loadedPage, nodes: [firstNode, secondNode], hasMore: false })
+    getGraphEdgesPage
+      .mockResolvedValueOnce({ edges: [edge], hasMore: true, nextCursor: 'cursor-retry', limit: 500 })
+      .mockRejectedValueOnce(new Error('Edge page failed'))
+      .mockResolvedValueOnce({ edges: [edge], hasMore: false, nextCursor: null, limit: 500 })
+
+    const { result } = renderHook(() => useGraphData())
+    await waitFor(() => expect(result.current.currentPageState?.edgeStatus).toBe('error'))
+    expect(result.current.canonicalGraph.edges.size).toBe(1)
+    act(() => result.current.retry())
+    await waitFor(() => expect(result.current.currentPageState?.edgeStatus).toBe('ready'))
+    expect(getGraphPage).toHaveBeenCalledOnce()
+    expect(result.current.canonicalGraph.edges.size).toBe(1)
+    expect(result.current.renderEdges).toHaveLength(1)
+  })
+
+  it('prevents an infinite loop when the edge API repeats its cursor', async () => {
+    getGraphPage.mockResolvedValueOnce({ ...loadedPage, hasMore: false })
+    getGraphEdgesPage.mockResolvedValue({
+      edges: [], hasMore: true, nextCursor: 'same-cursor', limit: 500,
+    })
+    const { result } = renderHook(() => useGraphData())
+    await waitFor(() => expect(result.current.currentPageState?.edgeStatus).toBe('error'))
+    expect(getGraphEdgesPage).toHaveBeenCalledTimes(2)
+    expect(result.current.currentPageState.edgeError).toContain('повторяющийся')
+  })
+
+  it('preserves D3 coordinates and velocity for existing nodes when new nodes and edges merge', async () => {
+    const first = { ...node, id: 'note:61', type: 'note', title: 'Positioned node' }
+    const second = { ...node, id: 'project:62', type: 'project', title: 'New node' }
+    const firstEdges = []
+    const { result, rerender, unmount } = renderHook(
+      ({ nodes, edges }) => useGraphSimulation(nodes, edges, 800, 500),
+      { initialProps: { nodes: [first], edges: firstEdges } },
+    )
+    await waitFor(() => expect(result.current.simulationRef.current).not.toBeNull())
+    const simulation = result.current.simulationRef.current.simulation
+    simulation.stop()
+    const original = result.current.simulationRef.current.nodesById.get(first.id)
+    Object.assign(original, { x: 123, y: 234, vx: 3, vy: -4 })
+
+    rerender({ nodes: [first, second], edges: [
+      { id: 'edge-position', source: first.id, target: second.id, type: 'belongs_to', directed: true },
+    ] })
+
+    const context = result.current.simulationRef.current
+    expect(context.simulation).toBe(simulation)
+    expect(context.nodesById.get(first.id)).toBe(original)
+    expect([original.x, original.y, original.vx, original.vy]).toEqual([123, 234, 3, -4])
+    expect(context.nodesById.has(second.id)).toBe(true)
+    unmount()
+  })
+
+  it('does not restart D3 when only inspector state changes', async () => {
+    const graphNodes = [node]
+    const graphEdges = []
+    const { result, rerender, unmount } = renderHook(
+      ({ inspectorState }) => ({ ...useGraphSimulation(graphNodes, graphEdges, 800, 500), inspectorState }),
+      { initialProps: { inspectorState: 'closed' } },
+    )
+    await waitFor(() => expect(result.current.simulationRef.current).not.toBeNull())
+    const simulation = result.current.simulationRef.current.simulation
+    const restart = vi.spyOn(simulation, 'restart')
+    rerender({ inspectorState: 'open' })
+    expect(result.current.simulationRef.current.simulation).toBe(simulation)
+    expect(restart).not.toHaveBeenCalled()
+    unmount()
   })
 })
