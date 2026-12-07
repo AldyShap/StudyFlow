@@ -41,6 +41,7 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
   const containerRef = useRef(null)
   const svgRef = useRef(null)
   const gestureRef = useRef(null)
+  const pendingCenterRef = useRef(null)
   const [size, setSize] = useState({ width: 960, height: 640 })
   const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 })
   const [resetKey, setResetKey] = useState(0)
@@ -50,6 +51,16 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
   )
 
   const positionById = useMemo(() => new Map(positions.map((position) => [position.id, position])), [positions])
+  useEffect(() => {
+    const pendingId = pendingCenterRef.current
+    const position = pendingId ? positionById.get(pendingId) : null
+    if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return
+    setTransform((current) => {
+      const k = clampZoom(Math.max(current.k, 1.2))
+      return { k, x: size.width / 2 - position.x * k, y: size.height / 2 - position.y * k }
+    })
+    pendingCenterRef.current = null
+  }, [positionById, size])
   const connectedIds = useMemo(() => {
     if (!selectedNodeId) return new Set()
     const connected = new Set([selectedNodeId])
@@ -76,6 +87,17 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
         y: size.height / 2 - ((minY + maxY) / 2) * k,
       })
     },
+    centerOnNode(nodeId) {
+      const position = positionById.get(nodeId)
+      if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+        pendingCenterRef.current = simulationNodes.some((node) => node.id === nodeId) ? nodeId : null
+        return false
+      }
+      pendingCenterRef.current = null
+      const k = clampZoom(Math.max(transform.k, 1.2))
+      setTransform({ k, x: size.width / 2 - position.x * k, y: size.height / 2 - position.y * k })
+      return true
+    },
     resetSimulation() {
       setTransform({ x: 0, y: 0, k: 1 })
       setResetKey((value) => value + 1)
@@ -88,7 +110,7 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
           y: size.height / 2 - (size.height / 2 - current.y) * ratio }
       })
     },
-  }), [positions, size])
+  }), [positions, positionById, simulationNodes, size, transform.k])
 
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined' || !containerRef.current) return undefined
@@ -174,7 +196,10 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
         onPointerCancel={endPointer}
         onWheel={zoomAt}
         onClick={(event) => {
-          if (event.target === svgRef.current || event.target.dataset?.canvasBackground === 'true') onSelectNode(null)
+          if (event.target === svgRef.current || event.target.dataset?.canvasBackground === 'true') {
+            pendingCenterRef.current = null
+            onSelectNode(null)
+          }
         }}
       >
         <defs>
@@ -212,10 +237,14 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
                   transform={`translate(${position.x} ${position.y})`} role="button" tabIndex={0}
                   aria-label={`${style.label}: ${title}`} aria-pressed={selected}
                   onPointerDown={(event) => startDrag(event, node)}
-                  onClick={(event) => { event.stopPropagation(); onSelectNode(node) }}
+                  onClick={(event) => { event.stopPropagation(); pendingCenterRef.current = null; onSelectNode(node) }}
                   onDoubleClick={(event) => { event.stopPropagation(); onNavigateNode(node) }}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelectNode(node) }
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      pendingCenterRef.current = null
+                      onSelectNode(node)
+                    }
                     if (event.key === 'Enter' && event.shiftKey) onNavigateNode(node)
                   }}
                   onPointerEnter={(event) => {

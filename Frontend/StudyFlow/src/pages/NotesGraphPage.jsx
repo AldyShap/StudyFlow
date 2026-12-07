@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import GraphCanvas from '../features/graph/GraphCanvas'
 import { EDGE_STYLES, NODE_STYLES } from '../features/graph/graphStyles'
 import { deriveVisibleGraph } from '../features/graph/graphFilters'
+import { searchGraphNodes } from '../features/graph/graphSearch'
 import GraphInspector from '../features/graph/GraphInspector'
 import GraphLoadState from '../features/graph/GraphLoadState'
 import { useGraphData } from '../features/graph/useGraphData'
@@ -21,6 +22,7 @@ export default function NotesGraphPage() {
   const [selectedNodeData, setSelectedNodeData] = useState(null)
   const [enabledNodeTypes, setEnabledNodeTypes] = useState(() => ({ ...DEFAULT_NODE_FILTERS }))
   const [enabledRelationshipTypes, setEnabledRelationshipTypes] = useState(() => ({ ...DEFAULT_RELATIONSHIP_FILTERS }))
+  const [searchQuery, setSearchQuery] = useState('')
   const {
     canonicalGraph, page, currentPageState, nodes, renderEdges, totalNodes, offset,
     loadState, loadError, retry, loadNext, loadPrevious,
@@ -36,6 +38,10 @@ export default function NotesGraphPage() {
   const visibleGraph = useMemo(
     () => deriveVisibleGraph(nodes, renderEdges, enabledTypeSet, enabledRelationshipTypeSet),
     [nodes, renderEdges, enabledTypeSet, enabledRelationshipTypeSet],
+  )
+  const searchResults = useMemo(
+    () => searchGraphNodes(nodes, searchQuery, enabledTypeSet),
+    [nodes, searchQuery, enabledTypeSet],
   )
   const selectedNode = canonicalGraph.nodes.get(selectedNodeId)
     ?? (selectedNodeData?.id === selectedNodeId ? selectedNodeData : null)
@@ -72,6 +78,19 @@ export default function NotesGraphPage() {
   function selectNode(node) {
     setSelectedNodeId(node?.id ?? null)
     setSelectedNodeData(node ?? null)
+  }
+
+  function selectSearchResult(node) {
+    selectNode(node)
+    canvasRef.current?.centerOnNode(node.id)
+  }
+
+  function moveSearchSelection(direction) {
+    if (!searchResults.length) return
+    const currentIndex = searchResults.findIndex((node) => node.id === selectedNodeId)
+    const startIndex = currentIndex < 0 ? (direction > 0 ? -1 : 0) : currentIndex
+    const nextIndex = (startIndex + direction + searchResults.length) % searchResults.length
+    selectSearchResult(searchResults[nextIndex])
   }
 
   if (loadState !== 'ready') {
@@ -128,6 +147,46 @@ export default function NotesGraphPage() {
           </div>
         </div>
       </div>
+
+      <section className="graph-search-panel" aria-label="Поиск по графу">
+        <div className="graph-search-controls">
+          <label className="graph-search-field">
+            <span>Поиск по загруженным узлам</span>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Название заметки, задачи, проекта или цели"
+              aria-label="Поиск узлов по названию"
+            />
+          </label>
+          <div className="graph-search-navigation" aria-label="Навигация по результатам">
+            <button className="graph-icon-button" type="button" aria-label="Предыдущий результат"
+              disabled={!searchResults.length} onClick={() => moveSearchSelection(-1)}>‹</button>
+            <button className="graph-icon-button" type="button" aria-label="Следующий результат"
+              disabled={!searchResults.length} onClick={() => moveSearchSelection(1)}>›</button>
+          </div>
+        </div>
+        <div className="graph-search-summary" aria-live="polite">
+          {searchQuery.trim()
+            ? `Найдено: ${searchResults.length}`
+            : 'Поиск выполняется среди уже загруженных узлов.'}
+        </div>
+        {searchQuery.trim() && (searchResults.length ? (
+          <ul className="graph-search-results" aria-label="Результаты поиска">
+            {searchResults.map((result) => (
+              <li key={result.id}>
+                <button type="button" data-testid={`graph-search-result-${result.id}`}
+                  className={result.id === selectedNodeId ? 'is-selected' : ''}
+                  aria-current={result.id === selectedNodeId ? 'true' : undefined}
+                  onClick={() => selectSearchResult(result)}>
+                  <strong>{result.title || 'Без названия'}</strong><span>{result.entityLabel}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="graph-search-empty" role="status">Совпадений среди загруженных узлов нет.</p>)}
+      </section>
 
       <section className="graph-type-filter-panel" aria-label="Фильтры типов узлов">
         <div className="graph-type-filter-heading">

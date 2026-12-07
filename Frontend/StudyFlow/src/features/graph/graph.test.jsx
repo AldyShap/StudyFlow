@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createRef } from 'react'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import GraphCanvas from './GraphCanvas'
 import GraphInspector from './GraphInspector'
 import GraphLoadState from './GraphLoadState'
 import { deriveVisibleGraph } from './graphFilters'
+import { searchGraphNodes } from './graphSearch'
 import { useGraphSimulation } from './useGraphSimulation'
 import NotesGraphPage from '../../pages/NotesGraphPage'
 
@@ -104,6 +106,121 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe('Knowledge Graph frontend', () => {
+  it('searches loaded node titles case-insensitively across supported types without duplicate IDs', () => {
+    const repeatedNode = { ...filterFixtureNodes[0], title: 'filter Note' }
+    const results = searchGraphNodes(
+      [...filterFixtureNodes, repeatedNode], ' FILTER ', new Set(['note', 'task', 'project', 'goal']),
+    )
+    expect(results.map(({ id, entityLabel }) => [id, entityLabel])).toEqual([
+      ['note:101', 'Заметка'], ['task:102', 'Задача'], ['project:103', 'Проект'], ['goal:104', 'Цель'],
+    ])
+    expect(searchGraphNodes(filterFixtureNodes, '   ', new Set(['note', 'task', 'project', 'goal']))).toEqual([])
+    expect(searchGraphNodes(filterFixtureNodes, 'missing', new Set(['note', 'task', 'project', 'goal']))).toEqual([])
+    expect(searchGraphNodes(filterFixtureNodes, 'ссылается', new Set(['note', 'task', 'project', 'goal']))).toEqual([])
+    const canonicalNodes = new Map(filterFixtureNodes.map((item) => [item.id, item]))
+    const beforeSearch = [...canonicalNodes.entries()]
+    searchGraphNodes([...canonicalNodes.values()], 'filter', new Set(['note', 'task', 'project', 'goal']))
+    expect([...canonicalNodes.entries()]).toEqual(beforeSearch)
+  })
+
+  it('safely ignores attempts to center a node without a D3 position', () => {
+    const canvasRef = createRef()
+    render(<GraphCanvas ref={canvasRef} nodes={[]} edges={[]} simulationNodes={[]} simulationEdges={[]}
+      selectedNodeId={null} onSelectNode={vi.fn()} onNavigateNode={vi.fn()} />)
+    expect(canvasRef.current.centerOnNode('note:not-loaded')).toBe(false)
+  })
+
+  it('applies a pending center request once simulation coordinates become available', async () => {
+    const canvasRef = createRef()
+    const graphNode = { ...node, id: 'task:center-later' }
+    render(<GraphCanvas ref={canvasRef} nodes={[graphNode]} edges={[]} simulationNodes={[graphNode]} simulationEdges={[]}
+      selectedNodeId={null} onSelectNode={vi.fn()} onNavigateNode={vi.fn()} />)
+    expect(canvasRef.current.centerOnNode(graphNode.id)).toBe(false)
+    await waitFor(() => expect(document.querySelector('.graph-canvas-svg > g')?.getAttribute('transform'))
+      .not.toBe('translate(0 0) scale(1)'))
+  })
+
+  it('search results follow node filters, ignore relationship filters, navigate selection and make no search requests', async () => {
+    renderFilteredGraph()
+    const input = await screen.findByRole('searchbox', { name: 'Поиск узлов по названию' })
+    fireEvent.change(input, { target: { value: 'FILTER' } })
+    await waitFor(() => expect(screen.getByText('Найдено: 4')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('graph-relationship-filter-references'))
+    expect(screen.getByText('Найдено: 4')).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('graph-filter-note'))
+    expect(screen.getByText('Найдено: 3')).toBeTruthy()
+    expect(screen.queryByTestId('graph-search-result-note:101')).toBeNull()
+    fireEvent.click(screen.getByTestId('graph-filter-note'))
+    fireEvent.click(screen.getByTestId('graph-search-result-note:101'))
+    expect(await screen.findByRole('heading', { name: 'Filter note' })).toBeTruthy()
+    expect(document.querySelector('[data-testid="graph-search-result-note:101"]')?.getAttribute('aria-current')).toBe('true')
+    expect(getGraphPage).toHaveBeenCalledOnce()
+    expect(getGraphEdgesPage).toHaveBeenCalledOnce()
+    expect(getGraphNodeDetails).toHaveBeenCalledOnce()
+  })
+
+  it('moves selection through search results in both directions and updates the Inspector', async () => {
+    getGraphPage.mockResolvedValueOnce({ ...loadedPage, nodes: filterFixtureNodes, totalNodes: 4 })
+    getGraphEdgesPage.mockResolvedValue({ edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
+    getGraphNodeDetails.mockImplementation(async (id) => ({
+      node: filterFixtureNodes.find((item) => item.id === id), related_nodes: [], edges: [],
+    }))
+    render(
+      <MemoryRouter initialEntries={['/notes/graph']}>
+        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Поиск узлов по названию' }), { target: { value: 'Filter' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Следующий результат' }))
+    expect(await screen.findByRole('heading', { name: 'Filter note' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Следующий результат' }))
+    expect(await screen.findByRole('heading', { name: 'Filter task' })).toBeTruthy()
+    expect(screen.getByTestId('graph-search-result-task:102').getAttribute('aria-current')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Предыдущий результат' }))
+    expect(await screen.findByRole('heading', { name: 'Filter note' })).toBeTruthy()
+    expect(getGraphNodeDetails).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not restart D3 when the search query or selected result changes', async () => {
+    const graphNodes = filterFixtureNodes
+    const graphEdges = filterFixtureEdges
+    const { result, rerender, unmount } = renderHook(
+      ({ query, selectedId }) => ({
+        results: searchGraphNodes(graphNodes, query, new Set(['note', 'task', 'project', 'goal'])),
+        simulation: useGraphSimulation(graphNodes, graphEdges, 800, 500),
+        selectedId,
+      }),
+      { initialProps: { query: '', selectedId: null } },
+    )
+    await waitFor(() => expect(result.current.simulation.simulationRef.current).not.toBeNull())
+    const simulation = result.current.simulation.simulationRef.current.simulation
+    const restart = vi.spyOn(simulation, 'restart')
+    rerender({ query: 'Filter', selectedId: 'note:101' })
+    expect(result.current.results).toHaveLength(4)
+    expect(result.current.simulation.simulationRef.current.simulation).toBe(simulation)
+    expect(restart).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('updates search results when a later graph page adds matching nodes', async () => {
+    getGraphPage
+      .mockResolvedValueOnce({ ...loadedPage, nodes: filterFixtureNodes.slice(0, 2), totalNodes: 4, hasMore: true, limit: 2 })
+      .mockResolvedValueOnce({ ...loadedPage, nodes: filterFixtureNodes.slice(2), totalNodes: 4, hasMore: false, limit: 2, offset: 2 })
+    getGraphEdgesPage.mockResolvedValue({ edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
+    render(
+      <MemoryRouter initialEntries={['/notes/graph']}>
+        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Поиск узлов по названию' }), { target: { value: 'Filter' } })
+    expect(screen.getByText('Найдено: 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Следующая страница' }))
+    await waitFor(() => expect(screen.getByText('Найдено: 4')).toBeTruthy())
+    expect(getGraphPage).toHaveBeenCalledTimes(2)
+    expect(getGraphEdgesPage).toHaveBeenCalledTimes(2)
+  })
+
   it('shows loading, empty, and retryable error states', () => {
     const view = render(<GraphLoadState state="loading" />)
     expect(screen.getByRole('status').textContent).toContain('Загружаем граф')
