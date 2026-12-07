@@ -40,8 +40,8 @@ export async function getProjectTasks(projectId, { limit = PROJECT_TASK_PAGE_SIZ
   return result?.tasks ?? []
 }
 
-export function getProjectProgress(projectId) {
-  return apiRequest(`/project/${projectId}/progress`)
+export function getProjectProgress(projectId, { signal } = {}) {
+  return apiRequest(`/project/${projectId}/progress`, { signal })
 }
 
 export function createProject(project) {

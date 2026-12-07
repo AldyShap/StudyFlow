@@ -1,5 +1,5 @@
 from sqlalchemy.orm import mapped_column, Mapped, relationship
-from sqlalchemy import ForeignKey, func, String, Enum as PgEnum, Text, CheckConstraint, Index, JSON, Time, BigInteger, UniqueConstraint
+from sqlalchemy import ForeignKey, func, String, Enum as PgEnum, Text, CheckConstraint, Index, JSON, Time, BigInteger, UniqueConstraint, ForeignKeyConstraint, Computed
 from database import Base, u_50
 from typing import Optional, Annotated
 from datetime import date, datetime, time
@@ -73,6 +73,9 @@ class MonthGoalORM(Base):
     created_at: Mapped[created_type]
     updated_at: Mapped[updated_type]
 
+
+# Composite unique constraints let the graph table enforce that both endpoints
+# belong to its user, even when writes bypass the API service.
 class NoteORM(Base):
     __tablename__ = "notes"
 
@@ -82,6 +85,57 @@ class NoteORM(Base):
     content: Mapped[Optional[str]]
     created_at: Mapped[created_type]
     updated_at: Mapped[updated_type]
+
+
+for _entity in ("notes", "projects", "tasks", "month_goals"):
+    Base.metadata.tables[_entity].append_constraint(
+        UniqueConstraint("id", "user_id", name=f"uq_{_entity}_id_user")
+    )
+
+
+class GraphRelationshipORM(Base):
+    __tablename__ = "graph_relationships"
+    __table_args__ = (
+        CheckConstraint("(CASE WHEN source_note_id IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN source_project_id IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN source_task_id IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN source_goal_id IS NOT NULL THEN 1 ELSE 0 END) = 1", name="ck_graph_relationship_source_one"),
+        CheckConstraint("(CASE WHEN target_note_id IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN target_project_id IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN target_task_id IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN target_goal_id IS NOT NULL THEN 1 ELSE 0 END) = 1", name="ck_graph_relationship_target_one"),
+        CheckConstraint("relationship_type IN ('references', 'related_to', 'depends_on', 'blocks')", name="ck_graph_relationship_type"),
+        CheckConstraint("origin IN ('user', 'node_link', 'note_content')", name="ck_graph_relationship_origin"),
+        CheckConstraint("relationship_type NOT IN ('depends_on', 'blocks') OR (source_task_id IS NOT NULL AND target_task_id IS NOT NULL)", name="ck_graph_dependency_tasks_only"),
+        CheckConstraint("relationship_type <> 'related_to' OR source_key < target_key", name="ck_graph_related_canonical"),
+        CheckConstraint("source_key <> target_key", name="ck_graph_no_self_reference"),
+        UniqueConstraint("user_id", "relationship_type", "source_key", "target_key", name="uq_graph_relationship_endpoints"),
+        Index("ix_graph_relationships_user_source", "user_id", "source_key"),
+        Index("ix_graph_relationships_user_target", "user_id", "target_key"),
+        Index("ix_graph_relationships_user_type", "user_id", "relationship_type"),
+        UniqueConstraint("legacy_node_link_source_id", "legacy_node_link_target_id", name="uq_graph_legacy_node_link_pair"),
+        ForeignKeyConstraint(["source_note_id", "user_id"], ["notes.id", "notes.user_id"], ondelete="CASCADE", name="fk_graph_source_note_user"),
+        ForeignKeyConstraint(["source_project_id", "user_id"], ["projects.id", "projects.user_id"], ondelete="CASCADE", name="fk_graph_source_project_user"),
+        ForeignKeyConstraint(["source_task_id", "user_id"], ["tasks.id", "tasks.user_id"], ondelete="CASCADE", name="fk_graph_source_task_user"),
+        ForeignKeyConstraint(["source_goal_id", "user_id"], ["month_goals.id", "month_goals.user_id"], ondelete="CASCADE", name="fk_graph_source_goal_user"),
+        ForeignKeyConstraint(["target_note_id", "user_id"], ["notes.id", "notes.user_id"], ondelete="CASCADE", name="fk_graph_target_note_user"),
+        ForeignKeyConstraint(["target_project_id", "user_id"], ["projects.id", "projects.user_id"], ondelete="CASCADE", name="fk_graph_target_project_user"),
+        ForeignKeyConstraint(["target_task_id", "user_id"], ["tasks.id", "tasks.user_id"], ondelete="CASCADE", name="fk_graph_target_task_user"),
+        ForeignKeyConstraint(["target_goal_id", "user_id"], ["month_goals.id", "month_goals.user_id"], ondelete="CASCADE", name="fk_graph_target_goal_user"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE", name="fk_graph_relationship_user"), nullable=False)
+    source_note_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    source_project_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    source_task_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    source_goal_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    target_note_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    target_project_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    target_task_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    target_goal_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    source_key: Mapped[str] = mapped_column(Computed("coalesce('note:' || source_note_id, 'project:' || source_project_id, 'task:' || source_task_id, 'goal:' || source_goal_id)", persisted=True))
+    target_key: Mapped[str] = mapped_column(Computed("coalesce('note:' || target_note_id, 'project:' || target_project_id, 'task:' || target_task_id, 'goal:' || target_goal_id)", persisted=True))
+    relationship_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    origin: Mapped[str] = mapped_column(String(24), nullable=False, default="user", server_default="user")
+    legacy_node_link_source_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    legacy_node_link_target_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL", name="fk_graph_relationship_creator"), nullable=True)
+    created_at: Mapped[created_type]
 
 class NodeLinkORM(Base):
     __tablename__ = "node_links"

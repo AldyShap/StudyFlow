@@ -2,7 +2,7 @@ from fastapi import APIRouter, status, Query, Path, HTTPException
 from depencies import userDep, SessionDep
 
 from sqlalchemy import select, and_, delete, update, func
-from models import NoteORM, NodeLinkORM
+from models import GraphRelationshipORM, NoteORM, NodeLinkORM
 from schemas import NoteCreate, NoteUpdate
 
 import re
@@ -12,6 +12,15 @@ async def sync_note_links(session, note_id: int, content: str, user_id: int):
     # 1. Очищаем старые связи для этой заметки
     await session.execute(
         delete(NodeLinkORM).where(NodeLinkORM.source_note_id == note_id)
+    )
+    # Keep the graph projection synchronized with the legacy note-link table.
+    await session.execute(
+        delete(GraphRelationshipORM).where(
+            GraphRelationshipORM.user_id == user_id,
+            GraphRelationshipORM.source_note_id == note_id,
+            GraphRelationshipORM.relationship_type == "references",
+            GraphRelationshipORM.origin.in_(["node_link", "note_content"]),
+        )
     )
 
     # 2. Парсим уникальные ссылки из текста
@@ -36,6 +45,13 @@ async def sync_note_links(session, note_id: int, content: str, user_id: int):
                 target_note_id=linked_note.id
             )
             session.add(node_link)
+            session.add(GraphRelationshipORM(
+                user_id=user_id,
+                source_note_id=note_id,
+                target_note_id=linked_note.id,
+                relationship_type="references",
+                origin="note_content",
+            ))
 
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
