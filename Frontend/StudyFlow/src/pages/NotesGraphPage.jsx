@@ -11,6 +11,8 @@ import '../features/graph/graph.css'
 
 const NODE_FILTER_ORDER = ['note', 'task', 'project', 'goal']
 const DEFAULT_NODE_FILTERS = { note: true, task: true, project: true, goal: true }
+const RELATIONSHIP_FILTER_ORDER = Object.keys(EDGE_STYLES)
+const DEFAULT_RELATIONSHIP_FILTERS = Object.fromEntries(RELATIONSHIP_FILTER_ORDER.map((type) => [type, true]))
 
 export default function NotesGraphPage() {
   const navigate = useNavigate()
@@ -18,6 +20,7 @@ export default function NotesGraphPage() {
   const [selectedNodeId, setSelectedNodeId] = useState(null)
   const [selectedNodeData, setSelectedNodeData] = useState(null)
   const [enabledNodeTypes, setEnabledNodeTypes] = useState(() => ({ ...DEFAULT_NODE_FILTERS }))
+  const [enabledRelationshipTypes, setEnabledRelationshipTypes] = useState(() => ({ ...DEFAULT_RELATIONSHIP_FILTERS }))
   const {
     canonicalGraph, page, currentPageState, nodes, renderEdges, totalNodes, offset,
     loadState, loadError, retry, loadNext, loadPrevious,
@@ -26,9 +29,13 @@ export default function NotesGraphPage() {
     () => new Set(NODE_FILTER_ORDER.filter((type) => enabledNodeTypes[type])),
     [enabledNodeTypes],
   )
+  const enabledRelationshipTypeSet = useMemo(
+    () => new Set(RELATIONSHIP_FILTER_ORDER.filter((type) => enabledRelationshipTypes[type])),
+    [enabledRelationshipTypes],
+  )
   const visibleGraph = useMemo(
-    () => deriveVisibleGraph(nodes, renderEdges, enabledTypeSet),
-    [nodes, renderEdges, enabledTypeSet],
+    () => deriveVisibleGraph(nodes, renderEdges, enabledTypeSet, enabledRelationshipTypeSet),
+    [nodes, renderEdges, enabledTypeSet, enabledRelationshipTypeSet],
   )
   const selectedNode = canonicalGraph.nodes.get(selectedNodeId)
     ?? (selectedNodeData?.id === selectedNodeId ? selectedNodeData : null)
@@ -156,6 +163,42 @@ export default function NotesGraphPage() {
             onClick={() => setEnabledNodeTypes({ ...DEFAULT_NODE_FILTERS })}
           >
             Сбросить фильтры
+          </button>
+        </div>
+      </section>
+
+      <section className="graph-relationship-filter-panel" aria-label="Фильтры типов связей">
+        <div className="graph-relationship-filter-heading">
+          <strong>Типы связей</strong>
+          <span aria-live="polite">Включено типов: {enabledRelationshipTypeSet.size} из {RELATIONSHIP_FILTER_ORDER.length}</span>
+        </div>
+        <div className="graph-relationship-filter-actions">
+          <div className="graph-relationship-filter-list" role="group" aria-label="Показывать типы связей">
+            {RELATIONSHIP_FILTER_ORDER.map((type) => {
+              const style = EDGE_STYLES[type]
+              return (
+                <button
+                  key={type}
+                  className="graph-relationship-filter-chip"
+                  type="button"
+                  aria-label={`Фильтр связи: ${style.label}`}
+                  aria-pressed={enabledRelationshipTypes[type]}
+                  data-testid={`graph-relationship-filter-${type}`}
+                  style={{ '--graph-filter-color': style.color }}
+                  onClick={() => setEnabledRelationshipTypes((current) => ({ ...current, [type]: !current[type] }))}
+                >
+                  <i aria-hidden="true" />{style.label}
+                </button>
+              )
+            })}
+          </div>
+          <button
+            className="graph-filter-reset"
+            type="button"
+            disabled={enabledRelationshipTypeSet.size === RELATIONSHIP_FILTER_ORDER.length}
+            onClick={() => setEnabledRelationshipTypes({ ...DEFAULT_RELATIONSHIP_FILTERS })}
+          >
+            Сбросить фильтры связей
           </button>
         </div>
       </section>

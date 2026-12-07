@@ -51,6 +51,18 @@ const filterFixtureEdges = [
   { id: 'edge-project-goal', source: 'project:103', target: 'goal:104', type: 'related_to', directed: false },
   { id: 'edge-goal-note', source: 'goal:104', target: 'note:101', type: 'references', directed: true },
 ]
+const relationshipFixtureNodes = [
+  ...filterFixtureNodes,
+  { ...node, id: 'task:105', type: 'task', title: 'Dependency task' },
+  { ...node, id: 'task:106', type: 'task', title: 'Blocking task' },
+]
+const relationshipFixtureEdges = [
+  { id: 'edge-belongs', source: 'task:102', target: 'project:103', type: 'belongs_to', directed: true },
+  { id: 'edge-references', source: 'note:101', target: 'project:103', type: 'references', directed: true },
+  { id: 'edge-related', source: 'project:103', target: 'goal:104', type: 'related_to', directed: false },
+  { id: 'edge-dependency', source: 'task:102', target: 'task:105', type: 'depends_on', directed: true },
+  { id: 'edge-blocks', source: 'task:106', target: 'task:105', type: 'blocks', directed: true },
+]
 
 function renderFilteredGraph() {
   getGraphPage.mockResolvedValueOnce({
@@ -60,6 +72,19 @@ function renderFilteredGraph() {
   getGraphEdgesPage.mockResolvedValue({
     edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500,
   })
+  return render(
+    <MemoryRouter initialEntries={['/notes/graph']}>
+      <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+    </MemoryRouter>,
+  )
+}
+
+function renderRelationshipGraph() {
+  getGraphPage.mockResolvedValueOnce({
+    ...loadedPage, nodes: relationshipFixtureNodes, edges: relationshipFixtureEdges,
+    totalNodes: relationshipFixtureNodes.length, hasMore: false,
+  })
+  getGraphEdgesPage.mockResolvedValue({ edges: relationshipFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
   return render(
     <MemoryRouter initialEntries={['/notes/graph']}>
       <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
@@ -473,6 +498,94 @@ describe('Knowledge Graph frontend', () => {
     unmount()
   })
 
+  it('does not restart D3 when only visible relationship types change', async () => {
+    const canonicalNodes = relationshipFixtureNodes
+    const canonicalEdges = relationshipFixtureEdges
+    const { result, rerender, unmount } = renderHook(
+      ({ enabledEdges }) => ({
+        visible: deriveVisibleGraph(canonicalNodes, canonicalEdges, new Set(['note', 'task', 'project', 'goal']), enabledEdges),
+        simulation: useGraphSimulation(canonicalNodes, canonicalEdges, 800, 500),
+      }),
+      { initialProps: { enabledEdges: new Set(['belongs_to', 'references', 'related_to', 'depends_on', 'blocks']) } },
+    )
+    await waitFor(() => expect(result.current.simulation.simulationRef.current).not.toBeNull())
+    const simulation = result.current.simulation.simulationRef.current.simulation
+    const restart = vi.spyOn(simulation, 'restart')
+
+    rerender({ enabledEdges: new Set(['belongs_to', 'references', 'related_to', 'depends_on']) })
+
+    expect(result.current.visible.edges).toHaveLength(4)
+    expect(result.current.simulation.simulationRef.current.simulation).toBe(simulation)
+    expect(restart).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('enables every backend relationship type by default', async () => {
+    renderRelationshipGraph()
+    await waitFor(() => expect(document.querySelectorAll('.graph-edges line')).toHaveLength(5))
+    for (const type of ['belongs_to', 'references', 'related_to', 'depends_on', 'blocks']) {
+      expect(screen.getByTestId(`graph-relationship-filter-${type}`).getAttribute('aria-pressed')).toBe('true')
+    }
+    expect(screen.getByText('Включено типов: 5 из 5')).toBeTruthy()
+  })
+
+  it.each(['belongs_to', 'references', 'related_to', 'depends_on', 'blocks'])(
+    'independently hides only %s edges while retaining isolated nodes', async (type) => {
+      renderRelationshipGraph()
+      await waitFor(() => expect(document.querySelectorAll('.graph-edges line')).toHaveLength(5))
+      fireEvent.click(screen.getByTestId(`graph-relationship-filter-${type}`))
+      await waitFor(() => expect(document.querySelectorAll('.graph-edges line')).toHaveLength(4))
+      expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(6)
+      expect([...document.querySelectorAll('.graph-edges line')]
+        .map((line) => line.getAttribute('data-edge-type'))).not.toContain(type)
+      expect(screen.getByTestId(`graph-relationship-filter-${type}`).getAttribute('aria-pressed')).toBe('false')
+      expect(getGraphPage).toHaveBeenCalledOnce()
+      expect(getGraphEdgesPage).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('combines node and relationship filters and reset restores the derived graph without refetching', async () => {
+    renderRelationshipGraph()
+    await waitFor(() => expect(document.querySelectorAll('.graph-edges line')).toHaveLength(5))
+    fireEvent.click(screen.getByTestId('graph-filter-project'))
+    fireEvent.click(screen.getByTestId('graph-relationship-filter-depends_on'))
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(5))
+    expect(document.querySelectorAll('.graph-edges line')).toHaveLength(1)
+    expect([...document.querySelectorAll('.graph-edges line')].map((line) => line.getAttribute('data-edge-type')))
+      .toEqual(['blocks'])
+
+    fireEvent.click(screen.getByTestId('graph-filter-project'))
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтры связей' }))
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(6))
+    expect(document.querySelectorAll('.graph-edges line')).toHaveLength(5)
+    expect(getGraphPage).toHaveBeenCalledOnce()
+    expect(getGraphEdgesPage).toHaveBeenCalledOnce()
+  })
+
+  it('keeps Inspector and loaded pages usable while relationship filters change', async () => {
+    const selected = relationshipFixtureNodes[0]
+    getGraphPage
+      .mockResolvedValueOnce({ ...loadedPage, nodes: relationshipFixtureNodes.slice(0, 3), edges: [], totalNodes: 6, hasMore: true })
+      .mockResolvedValueOnce({ ...loadedPage, nodes: relationshipFixtureNodes.slice(3), edges: [], totalNodes: 6, hasMore: false, offset: 3 })
+    getGraphEdgesPage.mockResolvedValue({ edges: relationshipFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
+    getGraphNodeDetails.mockResolvedValue({ node: selected, related_nodes: [], edges: [] })
+    render(
+      <MemoryRouter initialEntries={['/notes/graph']}>
+        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Заметка: Filter note' }))
+    expect(await screen.findByRole('heading', { name: 'Filter note' })).toBeTruthy()
+    fireEvent.click(screen.getByTestId('graph-relationship-filter-references'))
+    expect(screen.getByRole('heading', { name: 'Filter note' })).toBeTruthy()
+    expect(getGraphNodeDetails).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Следующая страница' }))
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(6))
+    expect(getGraphPage).toHaveBeenCalledTimes(2)
+    expect(getGraphEdgesPage).toHaveBeenCalledTimes(2)
+    expect(document.querySelectorAll('.graph-edges line').length).toBeLessThan(5)
+  })
+
   it('enables all four node type filters by default', async () => {
     renderFilteredGraph()
     for (const type of ['note', 'task', 'project', 'goal']) {
@@ -526,6 +639,15 @@ describe('Knowledge Graph frontend', () => {
     expect([...canonicalNodes.entries()]).toEqual(nodesBefore)
     expect([...canonicalEdges.entries()]).toEqual(edgesBefore)
     expect(canonicalEdges.has('edge-dangling')).toBe(true)
+
+    const relationshipFiltered = deriveVisibleGraph(
+      [...canonicalNodes.values()], [...canonicalEdges.values()],
+      new Set(['note', 'task', 'project', 'goal']), new Set(['belongs_to', 'related_to']),
+    )
+    expect(relationshipFiltered.nodes).toHaveLength(4)
+    expect(relationshipFiltered.edges.map((item) => item.id)).toEqual(['edge-task-project', 'edge-project-goal'])
+    expect(canonicalNodes.size).toBe(4)
+    expect(canonicalEdges.size).toBe(5)
   })
 
   it('reset filters shows every node type without making another graph request', async () => {
