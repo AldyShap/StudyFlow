@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import GraphCanvas from './GraphCanvas'
 import GraphInspector from './GraphInspector'
 import GraphLoadState from './GraphLoadState'
+import { deriveVisibleGraph } from './graphFilters'
 import { useGraphSimulation } from './useGraphSimulation'
 import NotesGraphPage from '../../pages/NotesGraphPage'
 
@@ -36,6 +37,34 @@ const loadedPage = {
 function LocationProbe() {
   const location = useLocation()
   return <output data-testid="current-location">{location.pathname}{location.search}</output>
+}
+
+const filterFixtureNodes = [
+  { ...node, id: 'note:101', type: 'note', title: 'Filter note' },
+  { ...node, id: 'task:102', type: 'task', title: 'Filter task' },
+  { ...node, id: 'project:103', type: 'project', title: 'Filter project' },
+  { ...node, id: 'goal:104', type: 'goal', title: 'Filter goal' },
+]
+const filterFixtureEdges = [
+  { id: 'edge-note-task', source: 'note:101', target: 'task:102', type: 'references', directed: true },
+  { id: 'edge-task-project', source: 'task:102', target: 'project:103', type: 'belongs_to', directed: true },
+  { id: 'edge-project-goal', source: 'project:103', target: 'goal:104', type: 'related_to', directed: false },
+  { id: 'edge-goal-note', source: 'goal:104', target: 'note:101', type: 'references', directed: true },
+]
+
+function renderFilteredGraph() {
+  getGraphPage.mockResolvedValueOnce({
+    ...loadedPage, nodes: filterFixtureNodes, edges: filterFixtureEdges,
+    totalNodes: filterFixtureNodes.length, hasMore: false,
+  })
+  getGraphEdgesPage.mockResolvedValue({
+    edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500,
+  })
+  return render(
+    <MemoryRouter initialEntries={['/notes/graph']}>
+      <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+    </MemoryRouter>,
+  )
 }
 
 beforeEach(() => {
@@ -420,5 +449,151 @@ describe('Knowledge Graph frontend', () => {
     expect(result.current.simulationRef.current.simulation).toBe(simulation)
     expect(restart).not.toHaveBeenCalled()
     unmount()
+  })
+
+  it('does not restart D3 when only the derived visible node types change', async () => {
+    const canonicalNodes = filterFixtureNodes
+    const canonicalEdges = filterFixtureEdges
+    const { result, rerender, unmount } = renderHook(
+      ({ enabledTypes }) => ({
+        visible: deriveVisibleGraph(canonicalNodes, canonicalEdges, enabledTypes),
+        simulation: useGraphSimulation(canonicalNodes, canonicalEdges, 800, 500),
+      }),
+      { initialProps: { enabledTypes: new Set(['note', 'task', 'project', 'goal']) } },
+    )
+    await waitFor(() => expect(result.current.simulation.simulationRef.current).not.toBeNull())
+    const simulation = result.current.simulation.simulationRef.current.simulation
+    const restart = vi.spyOn(simulation, 'restart')
+
+    rerender({ enabledTypes: new Set(['note', 'project', 'goal']) })
+
+    expect(result.current.visible.nodes).toHaveLength(3)
+    expect(result.current.simulation.simulationRef.current.simulation).toBe(simulation)
+    expect(restart).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('enables all four node type filters by default', async () => {
+    renderFilteredGraph()
+    for (const type of ['note', 'task', 'project', 'goal']) {
+      expect((await screen.findByTestId(`graph-filter-${type}`)).getAttribute('aria-pressed')).toBe('true')
+    }
+    expect(screen.getByText('Включено типов: 4 из 4')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Сбросить фильтры' }).disabled).toBe(true)
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(4))
+  })
+
+  it.each([
+    ['note', 'Заметка: Filter note'],
+    ['task', 'Задача: Filter task'],
+    ['project', 'Проект: Filter project'],
+    ['goal', 'Цель: Filter goal'],
+  ])('hides only %s nodes and their incident edges, then restores them', async (type, hiddenNodeLabel) => {
+    renderFilteredGraph()
+    await screen.findByRole('button', { name: hiddenNodeLabel })
+    await waitFor(() => expect(document.querySelectorAll('.graph-edges line')).toHaveLength(4))
+
+    const filter = screen.getByTestId(`graph-filter-${type}`)
+    fireEvent.click(filter)
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(3))
+    expect(screen.queryByRole('button', { name: hiddenNodeLabel })).toBeNull()
+    expect(filter.getAttribute('aria-pressed')).toBe('false')
+    await waitFor(() => expect(document.querySelectorAll('.graph-edges line')).toHaveLength(2))
+
+    fireEvent.click(filter)
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(4))
+    expect(screen.getByRole('button', { name: hiddenNodeLabel })).toBeTruthy()
+    await waitFor(() => expect(document.querySelectorAll('.graph-edges line')).toHaveLength(4))
+    expect(getGraphPage).toHaveBeenCalledOnce()
+    expect(getGraphEdgesPage).toHaveBeenCalledOnce()
+  })
+
+  it('derives a filtered view without mutating canonical graph Maps or dangling edges', () => {
+    const danglingEdge = { id: 'edge-dangling', source: 'note:101', target: 'goal:999', type: 'references', directed: true }
+    const canonicalNodes = new Map(filterFixtureNodes.map((item) => [item.id, item]))
+    const canonicalEdges = new Map([...filterFixtureEdges, danglingEdge].map((item) => [item.id, item]))
+    const nodesBefore = [...canonicalNodes.entries()]
+    const edgesBefore = [...canonicalEdges.entries()]
+
+    const visible = deriveVisibleGraph(
+      [...canonicalNodes.values()], [...canonicalEdges.values()], new Set(['note', 'goal']),
+    )
+
+    expect(visible.nodes.map((item) => item.id)).toEqual(['note:101', 'goal:104'])
+    expect(visible.edges.map((item) => item.id)).toEqual(['edge-goal-note'])
+    expect(canonicalNodes.size).toBe(4)
+    expect(canonicalEdges.size).toBe(5)
+    expect([...canonicalNodes.entries()]).toEqual(nodesBefore)
+    expect([...canonicalEdges.entries()]).toEqual(edgesBefore)
+    expect(canonicalEdges.has('edge-dangling')).toBe(true)
+  })
+
+  it('reset filters shows every node type without making another graph request', async () => {
+    renderFilteredGraph()
+    await screen.findByRole('button', { name: 'Заметка: Filter note' })
+    fireEvent.click(screen.getByTestId('graph-filter-note'))
+    fireEvent.click(screen.getByTestId('graph-filter-project'))
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтры' }))
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(4))
+    expect(screen.getByText('Включено типов: 4 из 4')).toBeTruthy()
+    expect(getGraphPage).toHaveBeenCalledOnce()
+    expect(getGraphEdgesPage).toHaveBeenCalledOnce()
+  })
+
+  it('hides Inspector details for a filtered selected node and restores them without refetching', async () => {
+    const selectedNote = filterFixtureNodes[0]
+    getGraphPage.mockResolvedValueOnce({ ...loadedPage, nodes: filterFixtureNodes, edges: filterFixtureEdges, totalNodes: 4 })
+    getGraphEdgesPage.mockResolvedValue({ edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
+    getGraphNodeDetails.mockResolvedValue({ node: selectedNote, related_nodes: [], edges: [] })
+    render(
+      <MemoryRouter initialEntries={['/notes/graph']}>
+        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Заметка: Filter note' }))
+    expect(await screen.findByRole('heading', { name: 'Filter note' })).toBeTruthy()
+    expect(getGraphNodeDetails).toHaveBeenCalledOnce()
+
+    fireEvent.click(screen.getByTestId('graph-filter-note'))
+    expect(await screen.findByRole('heading', { name: 'Элемент скрыт фильтрами' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Filter note' })).toBeNull()
+    fireEvent.click(screen.getByTestId('graph-filter-note'))
+    expect(await screen.findByRole('heading', { name: 'Filter note' })).toBeTruthy()
+    expect(getGraphNodeDetails).toHaveBeenCalledOnce()
+  })
+
+  it('filters accumulated pages while preserving cross-page data for reactivation', async () => {
+    const [noteNode, taskNode, projectNode, goalNode] = filterFixtureNodes
+    getGraphPage
+      .mockResolvedValueOnce({
+        ...loadedPage, nodes: [noteNode, taskNode], edges: [filterFixtureEdges[0]],
+        totalNodes: 4, hasMore: true, limit: 2, offset: 0,
+      })
+      .mockResolvedValueOnce({
+        ...loadedPage, nodes: [projectNode, goalNode], edges: [filterFixtureEdges[2], filterFixtureEdges[3]],
+        totalNodes: 4, hasMore: false, limit: 2, offset: 2,
+      })
+    getGraphEdgesPage
+      .mockResolvedValueOnce({ edges: [filterFixtureEdges[0], filterFixtureEdges[1]], hasMore: false, nextCursor: null, limit: 500 })
+      .mockResolvedValueOnce({ edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
+    render(
+      <MemoryRouter initialEntries={['/notes/graph']}>
+        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByRole('button', { name: 'Задача: Filter task' })
+    fireEvent.click(screen.getByTestId('graph-filter-project'))
+    fireEvent.click(screen.getByRole('button', { name: 'Следующая страница' }))
+    await screen.findByRole('button', { name: 'Цель: Filter goal' })
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(3))
+    expect(screen.queryByRole('button', { name: 'Проект: Filter project' })).toBeNull()
+    expect(document.querySelectorAll('.graph-edges line')).toHaveLength(2)
+
+    fireEvent.click(screen.getByTestId('graph-filter-project'))
+    await waitFor(() => expect(document.querySelectorAll('.graph-nodes .graph-node')).toHaveLength(4))
+    expect(document.querySelectorAll('.graph-edges line')).toHaveLength(4)
+    expect(getGraphPage).toHaveBeenCalledTimes(2)
+    expect(getGraphEdgesPage).toHaveBeenCalledTimes(2)
   })
 })

@@ -34,7 +34,10 @@ function pointerPosition(event, svg, width, height) {
   return { x: (event.clientX - bounds.left) * scaleX, y: (event.clientY - bounds.top) * scaleY }
 }
 
-const GraphCanvas = forwardRef(function GraphCanvas({ nodes, edges, selectedNodeId, onSelectNode, onNavigateNode }, ref) {
+const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
+  const { nodes, edges, selectedNodeId, onSelectNode, onNavigateNode } = props
+  const simulationNodes = props.simulationNodes ?? nodes
+  const simulationEdges = props.simulationEdges ?? edges
   const containerRef = useRef(null)
   const svgRef = useRef(null)
   const gestureRef = useRef(null)
@@ -42,7 +45,9 @@ const GraphCanvas = forwardRef(function GraphCanvas({ nodes, edges, selectedNode
   const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 })
   const [resetKey, setResetKey] = useState(0)
   const [hoveredNode, setHoveredNode] = useState(null)
-  const { positions, simulationRef } = useGraphSimulation(nodes, edges, size.width, size.height, resetKey)
+  const { positions, simulationRef } = useGraphSimulation(
+    simulationNodes, simulationEdges, size.width, size.height, resetKey,
+  )
 
   const positionById = useMemo(() => new Map(positions.map((position) => [position.id, position])), [positions])
   const connectedIds = useMemo(() => {

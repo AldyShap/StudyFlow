@@ -1,27 +1,43 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import GraphCanvas from '../features/graph/GraphCanvas'
-import { EDGE_STYLES } from '../features/graph/graphStyles'
+import { EDGE_STYLES, NODE_STYLES } from '../features/graph/graphStyles'
+import { deriveVisibleGraph } from '../features/graph/graphFilters'
 import GraphInspector from '../features/graph/GraphInspector'
 import GraphLoadState from '../features/graph/GraphLoadState'
 import { useGraphData } from '../features/graph/useGraphData'
 import { useGraphNodeDetails } from '../features/graph/useGraphNodeDetails'
 import '../features/graph/graph.css'
 
+const NODE_FILTER_ORDER = ['note', 'task', 'project', 'goal']
+const DEFAULT_NODE_FILTERS = { note: true, task: true, project: true, goal: true }
+
 export default function NotesGraphPage() {
   const navigate = useNavigate()
   const canvasRef = useRef(null)
   const [selectedNodeId, setSelectedNodeId] = useState(null)
   const [selectedNodeData, setSelectedNodeData] = useState(null)
+  const [enabledNodeTypes, setEnabledNodeTypes] = useState(() => ({ ...DEFAULT_NODE_FILTERS }))
   const {
-    page, currentPageState, nodes, renderEdges, totalNodes, offset,
+    canonicalGraph, page, currentPageState, nodes, renderEdges, totalNodes, offset,
     loadState, loadError, retry, loadNext, loadPrevious,
   } = useGraphData()
-  const edges = renderEdges
-  const canvasSelectionId = nodes.some((node) => node.id === selectedNodeId) ? selectedNodeId : null
-  const selectedNode = nodes.find((node) => node.id === selectedNodeId)
+  const enabledTypeSet = useMemo(
+    () => new Set(NODE_FILTER_ORDER.filter((type) => enabledNodeTypes[type])),
+    [enabledNodeTypes],
+  )
+  const visibleGraph = useMemo(
+    () => deriveVisibleGraph(nodes, renderEdges, enabledTypeSet),
+    [nodes, renderEdges, enabledTypeSet],
+  )
+  const selectedNode = canonicalGraph.nodes.get(selectedNodeId)
     ?? (selectedNodeData?.id === selectedNodeId ? selectedNodeData : null)
+  const selectedNodeIsVisible = Boolean(selectedNode && enabledTypeSet.has(selectedNode.type))
+  const inspectorNode = selectedNodeIsVisible ? selectedNode : null
+  const canvasSelectionId = selectedNodeIsVisible && visibleGraph.nodes.some((item) => item.id === selectedNodeId)
+    ? selectedNodeId : null
   const nodeDetails = useGraphNodeDetails(selectedNode?.id ?? null, selectedNode?.type)
+  const enabledTypeCount = enabledTypeSet.size
   const relatedNodes = useMemo(() => {
     const unique = new Map()
     for (const related of nodeDetails.details?.related_nodes ?? []) {
@@ -106,6 +122,44 @@ export default function NotesGraphPage() {
         </div>
       </div>
 
+      <section className="graph-type-filter-panel" aria-label="Фильтры типов узлов">
+        <div className="graph-type-filter-heading">
+          <strong>Типы узлов</strong>
+          <span aria-live="polite">Включено типов: {enabledTypeCount} из {NODE_FILTER_ORDER.length}</span>
+        </div>
+        <div className="graph-type-filter-actions">
+          <div className="graph-type-filter-list" role="group" aria-label="Показывать типы узлов">
+            {NODE_FILTER_ORDER.map((type) => {
+              const style = NODE_STYLES[type]
+              const label = type === 'note' ? 'Заметки' : type === 'task' ? 'Задачи'
+                : type === 'project' ? 'Проекты' : 'Цели'
+              return (
+                <button
+                  key={type}
+                  className="graph-type-filter-chip"
+                  type="button"
+                  aria-label={`Фильтр: ${label}`}
+                  aria-pressed={enabledNodeTypes[type]}
+                  data-testid={`graph-filter-${type}`}
+                  style={{ '--graph-filter-color': style.color }}
+                  onClick={() => setEnabledNodeTypes((current) => ({ ...current, [type]: !current[type] }))}
+                >
+                  <i aria-hidden="true" />{label}
+                </button>
+              )
+            })}
+          </div>
+          <button
+            className="graph-filter-reset"
+            type="button"
+            disabled={enabledTypeCount === NODE_FILTER_ORDER.length}
+            onClick={() => setEnabledNodeTypes({ ...DEFAULT_NODE_FILTERS })}
+          >
+            Сбросить фильтры
+          </button>
+        </div>
+      </section>
+
       {currentPageState?.nodeStatus === 'loading' && nodes.length > 0 && (
         <p className="graph-limit-notice" role="status">Загружаем следующую страницу узлов…</p>
       )}
@@ -129,15 +183,19 @@ export default function NotesGraphPage() {
 
       <div className="graph-workspace">
         <div className="graph-canvas-panel">
-          <GraphCanvas ref={canvasRef} nodes={nodes} edges={edges} selectedNodeId={canvasSelectionId}
+          <GraphCanvas ref={canvasRef} nodes={visibleGraph.nodes} edges={visibleGraph.edges}
+            simulationNodes={nodes} simulationEdges={renderEdges} selectedNodeId={canvasSelectionId}
             onSelectNode={selectNode} onNavigateNode={openNode} />
+          {!visibleGraph.nodes.length && <p className="graph-filter-empty" role="status">
+            Все типы узлов скрыты. Включите хотя бы один фильтр, чтобы показать граф.
+          </p>}
           <div className="graph-edge-legend" aria-label="Типы связей">
             {Object.entries(EDGE_STYLES).map(([type, style]) => (
               <span key={type}><i style={{ backgroundColor: style.color }} />{style.label}</span>
             ))}
           </div>
         </div>
-        <GraphInspector node={selectedNode} onOpen={openNode}
+        <GraphInspector node={inspectorNode} hiddenByFilters={Boolean(selectedNode && !selectedNodeIsVisible)} onOpen={openNode}
           details={nodeDetails.details} detailState={nodeDetails.status} detailError={nodeDetails.error}
           projectProgress={nodeDetails.projectProgress} relatedNodes={relatedNodes} edges={detailEdges}
           onSelectRelated={selectNode} onRetryDetails={nodeDetails.retry} />
