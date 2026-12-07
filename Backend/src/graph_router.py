@@ -1,8 +1,9 @@
 from fastapi import APIRouter, HTTPException, Query
 
 from depencies import SessionDep, userDep
-from graph_schemas import GraphRelationshipCreate, GraphResponse
-from graph_service import create_relationship, delete_relationship, get_graph, get_neighbors
+from graph_schemas import GraphEdgePage, GraphEdgeQuery, GraphRelationshipCreate, GraphResponse
+from graph_service import (create_relationship, delete_relationship, get_edges_for_nodes,
+                           get_graph, get_neighbors)
 
 router = APIRouter(prefix="/graph", tags=["Knowledge Graph"])
 GRAPH_TYPES = ("note", "project", "task", "goal")
@@ -26,6 +27,12 @@ async def read_graph(
         raise HTTPException(status_code=422, detail="Unsupported relationship type")
     return await get_graph(session, user.id, types, relationship_types, statuses,
                            search.strip() if search else None, limit, offset)
+
+
+@router.post("/edges/query", response_model=GraphEdgePage)
+async def query_graph_edges(body: GraphEdgeQuery, session: SessionDep, user: userDep):
+    return await get_edges_for_nodes(session, user.id, body.node_ids,
+                                     body.relationship_types, body.limit, body.cursor)
 
 
 @router.get("/nodes/{entity_type}/{entity_id}")

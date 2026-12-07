@@ -192,3 +192,136 @@ async def test_parallel_dependency_writes_are_serialized_on_postgresql(auth_clie
             "target_type": "task", "target_id": a, "relationship_type": "depends_on"}),
     )
     assert sorted(response.status_code for response in responses) == [201, 409]
+
+
+async def _create_note(client, title):
+    response = await client.post("/notes/", json={"title": title, "content": ""})
+    assert response.status_code == 201, response.text
+    return response.json()["note"]["id"]
+
+
+async def _create_note_edge(client, source_id, target_id, relationship_type="references"):
+    return await client.post("/graph/relationships", json={
+        "source_type": "note", "source_id": source_id,
+        "target_type": "note", "target_id": target_id,
+        "relationship_type": relationship_type,
+    })
+
+
+@pytest.mark.asyncio
+async def test_edge_query_returns_cross_page_edges_with_unloaded_endpoint(auth_client):
+    source_id, target_id = await _create_note(auth_client, "Page one"), await _create_note(auth_client, "Page two")
+    relation = await _create_note_edge(auth_client, source_id, target_id)
+    assert relation.status_code == 201
+
+    response = await auth_client.post("/graph/edges/query", json={"node_ids": [f"note:{source_id}"]})
+    assert response.status_code == 200, response.text
+    assert response.json()["edges"] == [{
+        "id": str(relation.json()["id"]), "source": f"note:{source_id}",
+        "target": f"note:{target_id}", "type": "references", "directed": True,
+    }]
+
+
+@pytest.mark.asyncio
+async def test_edge_query_derives_belongs_to_for_task_or_project_batch(auth_client):
+    project = await auth_client.post("/project/", json={"title": "Belongs project"})
+    project_id = project.json()["Project"]["id"]
+    task_id = await _make_task(auth_client, "Belongs task")
+    updated = await auth_client.put(f"/tasks/{task_id}", json={"title": "Belongs task", "project_id": project_id})
+    assert updated.status_code == 200, updated.text
+
+    # Querying just the project must still return the task endpoint from another page.
+    response = await auth_client.post("/graph/edges/query", json={"node_ids": [f"project:{project_id}"]})
+    assert response.status_code == 200, response.text
+    assert response.json()["edges"] == [{
+        "id": f"belongs_to:{task_id}:{project_id}", "source": f"task:{task_id}",
+        "target": f"project:{project_id}", "type": "belongs_to", "directed": True,
+    }]
+
+
+@pytest.mark.asyncio
+async def test_edge_query_is_user_scoped_even_for_foreign_node_keys(auth_client, client):
+    own_id = await _create_note(auth_client, "Private source")
+    own_authorization = auth_client.headers["Authorization"]
+    username = "edge_query_foreign_user"
+    registered = await client.post("/jwt-auth/register", json={
+        "username": username, "password": "TestPassword123!", "email": f"{username}@example.com"})
+    assert registered.status_code == 200
+    login = await client.post("/jwt-auth/login", data={"username": username, "password": "TestPassword123!"})
+    client.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
+    foreign_id = await _create_note(client, "Foreign target")
+    other_foreign_id = await _create_note(client, "Foreign second target")
+    relation = await _create_note_edge(client, foreign_id, other_foreign_id)
+    assert relation.status_code == 201
+    auth_client.headers["Authorization"] = own_authorization
+
+    own_view = await auth_client.post("/graph/edges/query", json={"node_ids": [f"note:{foreign_id}"]})
+    assert own_view.status_code == 200, own_view.text
+    assert own_view.json()["edges"] == []
+    own_edges = await auth_client.post("/graph/edges/query", json={"node_ids": [f"note:{own_id}"]})
+    assert own_edges.json()["edges"] == []
+
+
+@pytest.mark.asyncio
+async def test_edge_query_validates_ids_types_and_empty_input(auth_client):
+    malformed = await auth_client.post("/graph/edges/query", json={"node_ids": ["note:0"]})
+    invalid_type = await auth_client.post("/graph/edges/query", json={
+        "node_ids": ["note:1"], "relationship_types": ["invented"]})
+    too_many = await auth_client.post("/graph/edges/query", json={
+        "node_ids": [f"note:{index + 1}" for index in range(251)]})
+    too_large_limit = await auth_client.post("/graph/edges/query", json={"node_ids": ["note:1"], "limit": 1001})
+    empty = await auth_client.post("/graph/edges/query", json={"node_ids": []})
+    assert malformed.status_code == 422
+    assert invalid_type.status_code == 422
+    assert too_many.status_code == 422
+    assert too_large_limit.status_code == 422
+    assert empty.status_code == 200
+    assert empty.json() == {"edges": [], "has_more": False, "next_cursor": None, "limit": 500}
+
+
+@pytest.mark.asyncio
+async def test_edge_query_keyset_pagination_is_stable_and_cursor_is_bound(auth_client):
+    source_id = await _create_note(auth_client, "Cursor source")
+    targets = [await _create_note(auth_client, f"Cursor target {index}") for index in range(3)]
+    for target_id in targets:
+        assert (await _create_note_edge(auth_client, source_id, target_id)).status_code == 201
+
+    first = await auth_client.post("/graph/edges/query", json={"node_ids": [f"note:{source_id}"], "limit": 1})
+    assert first.status_code == 200, first.text
+    first_page = first.json()
+    assert len(first_page["edges"]) == 1 and first_page["has_more"] is True
+    cursor = first_page["next_cursor"]
+    second_body = {"node_ids": [f"note:{source_id}"], "limit": 1, "cursor": cursor}
+    second = await auth_client.post("/graph/edges/query", json=second_body)
+    second_repeat = await auth_client.post("/graph/edges/query", json=second_body)
+    assert second.status_code == 200 and second.json() == second_repeat.json()
+    assert second.json()["edges"][0]["id"] != first_page["edges"][0]["id"]
+    mismatched = await auth_client.post("/graph/edges/query", json={
+        "node_ids": [f"note:{targets[0]}"], "limit": 1, "cursor": cursor})
+    assert mismatched.status_code == 422
+
+    all_pages = [first_page]
+    while all_pages[-1]["has_more"]:
+        all_pages.append((await auth_client.post("/graph/edges/query", json={
+            "node_ids": [f"note:{source_id}"], "limit": 1,
+            "cursor": all_pages[-1]["next_cursor"],
+        })).json())
+    edge_ids = [edge["id"] for page in all_pages for edge in page["edges"]]
+    assert len(edge_ids) == 3 and len(set(edge_ids)) == 3
+
+
+@pytest.mark.asyncio
+async def test_edge_query_deduplicates_input_and_hides_missing_or_deleted_endpoints(auth_client):
+    source_id, target_id = await _create_note(auth_client, "Dedup source"), await _create_note(auth_client, "Dedup target")
+    relation = await _create_note_edge(auth_client, source_id, target_id)
+    assert relation.status_code == 201
+    duplicate_keys = await auth_client.post("/graph/edges/query", json={
+        "node_ids": [f"note:{source_id}", f"note:{source_id}"]})
+    assert len(duplicate_keys.json()["edges"]) == 1
+
+    missing = await auth_client.post("/graph/edges/query", json={"node_ids": ["note:999999999"]})
+    assert missing.status_code == 200 and missing.json()["edges"] == []
+    deleted = await auth_client.delete(f"/notes/{target_id}")
+    assert deleted.status_code == 200, deleted.text
+    after_delete = await auth_client.post("/graph/edges/query", json={"node_ids": [f"note:{source_id}"]})
+    assert after_delete.status_code == 200 and after_delete.json()["edges"] == []
