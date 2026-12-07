@@ -11,6 +11,7 @@
 .graph-live-indicator { width: .48rem; height: .48rem; border-radius: 50%; background: #55d98c; box-shadow: 0 0 0 .25rem rgb(85 217 140 / 11%); }
 .graph-toolbar-button, .graph-icon-button { min-height: 2.35rem; border: 1px solid var(--color-border); border-radius: .65rem; background: var(--color-surface-raised); color: var(--color-text); cursor: pointer; transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease; }
 .graph-toolbar-button { padding: .45rem .75rem; font-size: .8rem; }
+.graph-zoom-indicator { min-width: 3.25rem; color: var(--color-muted); font-size: .78rem; font-variant-numeric: tabular-nums; text-align: center; }
 .graph-icon-button { display: inline-grid; width: 2.35rem; padding: 0; place-items: center; font-size: 1.2rem; }
 .graph-toolbar-button:hover, .graph-icon-button:hover:not(:disabled) { border-color: #555762; background: #2a2b32; }
 .graph-icon-button:disabled { cursor: default; opacity: .35; }
@@ -62,6 +63,7 @@
 .graph-canvas { position: relative; height: clamp(34rem, 68vh, 58rem); min-height: 34rem; overflow: hidden; }
 .graph-canvas-svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .graph-canvas-svg:active { cursor: grabbing; }
+.graph-viewport.is-animated { transition: transform 200ms ease-out; }
 .graph-node { cursor: grab; outline: none; transition: opacity 150ms ease; }
 .graph-node:active { cursor: grabbing; }
 .graph-node > :first-child { stroke: rgb(255 255 255 / 16%); stroke-width: 1; }

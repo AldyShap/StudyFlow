@@ -1,13 +1,29 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { useGraphSimulation } from './useGraphSimulation'
 import { EDGE_STYLES, NODE_STYLES } from './graphStyles'
+import {
+  clampGraphZoom, GRAPH_VIEW_PADDING, INITIAL_GRAPH_VIEW, MAX_GRAPH_ZOOM,
+} from './graphView'
 
 const NODE_RADIUS = 18
-const MIN_ZOOM = 0.35
-const MAX_ZOOM = 2.5
+const NODE_BOUND_RADIUS = 20
 
-function clampZoom(value) {
-  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value))
+function getPositionBounds(targetNodes, positionById) {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  let count = 0
+  for (const node of targetNodes) {
+    const position = positionById.get(node.id)
+    if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) continue
+    minX = Math.min(minX, position.x)
+    maxX = Math.max(maxX, position.x)
+    minY = Math.min(minY, position.y)
+    maxY = Math.max(maxY, position.y)
+    count += 1
+  }
+  return count ? { minX, maxX, minY, maxY } : null
 }
 
 function shortTitle(title, maxLength = 20) {
@@ -35,28 +51,42 @@ function pointerPosition(event, svg, width, height) {
 }
 
 const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
-  const { nodes, edges, selectedNodeId, onSelectNode, onNavigateNode } = props
+  const { nodes, edges, selectedNodeId, onSelectNode, onNavigateNode, onZoomChange } = props
   const simulationNodes = props.simulationNodes ?? nodes
   const simulationEdges = props.simulationEdges ?? edges
   const containerRef = useRef(null)
   const svgRef = useRef(null)
   const gestureRef = useRef(null)
   const pendingCenterRef = useRef(null)
+  const transformAnimationRef = useRef(null)
   const [size, setSize] = useState({ width: 960, height: 640 })
-  const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 })
-  const [resetKey, setResetKey] = useState(0)
+  const [transform, setTransform] = useState(INITIAL_GRAPH_VIEW)
+  const [isTransformAnimated, setIsTransformAnimated] = useState(false)
   const [hoveredNode, setHoveredNode] = useState(null)
   const { positions, simulationRef } = useGraphSimulation(
-    simulationNodes, simulationEdges, size.width, size.height, resetKey,
+    simulationNodes, simulationEdges, size.width, size.height,
   )
+
+  function transitionTransform(nextTransform) {
+    setIsTransformAnimated(true)
+    setTransform(nextTransform)
+    clearTimeout(transformAnimationRef.current)
+    transformAnimationRef.current = setTimeout(() => setIsTransformAnimated(false), 220)
+  }
+
+  useEffect(() => () => clearTimeout(transformAnimationRef.current), [])
+
+  useEffect(() => {
+    onZoomChange?.(transform.k)
+  }, [onZoomChange, transform.k])
 
   const positionById = useMemo(() => new Map(positions.map((position) => [position.id, position])), [positions])
   useEffect(() => {
     const pendingId = pendingCenterRef.current
     const position = pendingId ? positionById.get(pendingId) : null
     if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return
-    setTransform((current) => {
-      const k = clampZoom(Math.max(current.k, 1.2))
+    transitionTransform((current) => {
+      const k = clampGraphZoom(Math.max(current.k, 1.2))
       return { k, x: size.width / 2 - position.x * k, y: size.height / 2 - position.y * k }
     })
     pendingCenterRef.current = null
@@ -72,20 +102,36 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
   }, [edges, selectedNodeId])
 
   useImperativeHandle(ref, () => ({
-    fitToView() {
-      if (!positions.length) return
-      const minX = Math.min(...positions.map((node) => node.x)) - 50
-      const maxX = Math.max(...positions.map((node) => node.x)) + 50
-      const minY = Math.min(...positions.map((node) => node.y)) - 50
-      const maxY = Math.max(...positions.map((node) => node.y)) + 50
+    fitToView(targetNodes = nodes) {
+      const bounds = getPositionBounds(targetNodes, positionById)
+      if (!bounds) return false
+      const minX = bounds.minX - NODE_BOUND_RADIUS
+      const maxX = bounds.maxX + NODE_BOUND_RADIUS
+      const minY = bounds.minY - NODE_BOUND_RADIUS
+      const maxY = bounds.maxY + NODE_BOUND_RADIUS
       const graphWidth = Math.max(1, maxX - minX)
       const graphHeight = Math.max(1, maxY - minY)
-      const k = clampZoom(Math.min(size.width / graphWidth, size.height / graphHeight, 1.5))
-      setTransform({
+      const availableWidth = Math.max(1, size.width - GRAPH_VIEW_PADDING * 2)
+      const availableHeight = Math.max(1, size.height - GRAPH_VIEW_PADDING * 2)
+      const k = clampGraphZoom(Math.min(availableWidth / graphWidth, availableHeight / graphHeight, MAX_GRAPH_ZOOM))
+      transitionTransform({
         k,
         x: size.width / 2 - ((minX + maxX) / 2) * k,
         y: size.height / 2 - ((minY + maxY) / 2) * k,
       })
+      return true
+    },
+    centerView(targetNodes = nodes) {
+      const bounds = getPositionBounds(targetNodes, positionById)
+      if (!bounds) return false
+      const centerX = (bounds.minX + bounds.maxX) / 2
+      const centerY = (bounds.minY + bounds.maxY) / 2
+      transitionTransform((current) => ({
+        ...current,
+        x: size.width / 2 - centerX * current.k,
+        y: size.height / 2 - centerY * current.k,
+      }))
+      return true
     },
     centerOnNode(nodeId) {
       const position = positionById.get(nodeId)
@@ -94,23 +140,23 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
         return false
       }
       pendingCenterRef.current = null
-      const k = clampZoom(Math.max(transform.k, 1.2))
-      setTransform({ k, x: size.width / 2 - position.x * k, y: size.height / 2 - position.y * k })
+      const k = clampGraphZoom(Math.max(transform.k, 1.2))
+      transitionTransform({ k, x: size.width / 2 - position.x * k, y: size.height / 2 - position.y * k })
       return true
     },
-    resetSimulation() {
-      setTransform({ x: 0, y: 0, k: 1 })
-      setResetKey((value) => value + 1)
+    resetView() {
+      pendingCenterRef.current = null
+      transitionTransform({ ...INITIAL_GRAPH_VIEW })
     },
     zoomBy(factor) {
-      setTransform((current) => {
-        const k = clampZoom(current.k * factor)
+      transitionTransform((current) => {
+        const k = clampGraphZoom(current.k * factor)
         const ratio = k / current.k
         return { k, x: size.width / 2 - (size.width / 2 - current.x) * ratio,
           y: size.height / 2 - (size.height / 2 - current.y) * ratio }
       })
     },
-  }), [positions, positionById, simulationNodes, size, transform.k])
+  }), [nodes, positionById, simulationNodes, size, transform.k])
 
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined' || !containerRef.current) return undefined
@@ -174,8 +220,8 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
   function zoomAt(event) {
     event.preventDefault()
     const point = pointerPosition(event, svgRef.current, size.width, size.height)
-    setTransform((current) => {
-      const k = clampZoom(current.k * (event.deltaY < 0 ? 1.12 : 1 / 1.12))
+    transitionTransform((current) => {
+      const k = clampGraphZoom(current.k * (event.deltaY < 0 ? 1.12 : 1 / 1.12))
       const ratio = k / current.k
       return { k, x: point.x - (point.x - current.x) * ratio,
         y: point.y - (point.y - current.y) * ratio }
@@ -208,7 +254,8 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
           </marker>
         </defs>
         <rect width={size.width} height={size.height} fill="transparent" data-canvas-background="true" />
-        <g transform={`translate(${transform.x} ${transform.y}) scale(${transform.k})`}>
+        <g className={`graph-viewport${isTransformAnimated ? ' is-animated' : ''}`} data-testid="graph-viewport"
+          transform={`translate(${transform.x} ${transform.y}) scale(${transform.k})`}>
           <g className="graph-edges">
             {edges.map((edge) => {
               const source = positionById.get(edge.source)
@@ -234,7 +281,7 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
               const title = node.title || 'Без названия'
               return (
                 <g key={node.id} className={`graph-node${selected ? ' is-selected' : ''}${connected ? '' : ' is-dimmed'}`}
-                  transform={`translate(${position.x} ${position.y})`} role="button" tabIndex={0}
+                  data-node-id={node.id} transform={`translate(${position.x} ${position.y})`} role="button" tabIndex={0}
                   aria-label={`${style.label}: ${title}`} aria-pressed={selected}
                   onPointerDown={(event) => startDrag(event, node)}
                   onClick={(event) => { event.stopPropagation(); pendingCenterRef.current = null; onSelectNode(node) }}

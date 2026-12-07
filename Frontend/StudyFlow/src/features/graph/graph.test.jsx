@@ -66,6 +66,18 @@ const relationshipFixtureEdges = [
   { id: 'edge-blocks', source: 'task:106', target: 'task:105', type: 'blocks', directed: true },
 ]
 
+function readViewportTransform() {
+  const value = document.querySelector('[data-testid="graph-viewport"]')?.getAttribute('transform') ?? ''
+  const match = value.match(/translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/)
+  return match ? { x: Number(match[1]), y: Number(match[2]), k: Number(match[3]) } : null
+}
+
+function readNodePosition(nodeId) {
+  const value = document.querySelector(`[data-node-id="${nodeId}"]`)?.getAttribute('transform') ?? ''
+  const match = value.match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+  return match ? { x: Number(match[1]), y: Number(match[2]) } : null
+}
+
 function renderFilteredGraph() {
   getGraphPage.mockResolvedValueOnce({
     ...loadedPage, nodes: filterFixtureNodes, edges: filterFixtureEdges,
@@ -258,6 +270,154 @@ describe('Knowledge Graph frontend', () => {
     const panned = viewport.getAttribute('transform')
     fireEvent.wheel(svg, { deltaY: -100, clientX: 100, clientY: 100 })
     expect(viewport.getAttribute('transform')).not.toBe(panned)
+  })
+
+  it('zooms in and out, reports the current scale, and clamps the zoom range', async () => {
+    renderFilteredGraph()
+    await screen.findByRole('button', { name: 'Заметка: Filter note' })
+    expect(screen.getByLabelText('Масштаб графа: 100%')).toBeTruthy()
+    fireEvent.wheel(screen.getByRole('group', { name: 'Интерактивный граф знаний' }), {
+      deltaY: -100, clientX: 100, clientY: 100,
+    })
+    expect(await screen.findByLabelText('Масштаб графа: 112%')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить вид' }))
+    expect(await screen.findByLabelText('Масштаб графа: 100%')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Увеличить масштаб' }))
+    expect(await screen.findByLabelText('Масштаб графа: 120%')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Уменьшить масштаб' }))
+    expect(await screen.findByLabelText('Масштаб графа: 100%')).toBeTruthy()
+    for (let i = 0; i < 12; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Увеличить масштаб' }))
+    expect(await screen.findByLabelText('Масштаб графа: 250%')).toBeTruthy()
+    for (let i = 0; i < 20; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Уменьшить масштаб' }))
+    expect(await screen.findByLabelText('Масштаб графа: 10%')).toBeTruthy()
+  })
+
+  it('updates the zoom indicator for Fit to Screen, Center View, and Reset View', async () => {
+    getGraphPage.mockResolvedValueOnce(loadedPage)
+    render(<MemoryRouter initialEntries={['/notes/graph']}>
+      <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+    </MemoryRouter>)
+    await screen.findByRole('button', { name: 'Задача: Прочитать главу' })
+    await waitFor(() => expect(readNodePosition('task:11')).not.toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'По размеру' }))
+    expect(await screen.findByLabelText('Масштаб графа: 250%')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Центрировать' }))
+    expect(screen.getByLabelText('Масштаб графа: 250%')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить вид' }))
+    expect(await screen.findByLabelText('Масштаб графа: 100%')).toBeTruthy()
+  })
+
+  it('fits multiple nodes inside the viewport bounds with padding', async () => {
+    const canvasRef = createRef()
+    const graphNodes = filterFixtureNodes.slice(0, 3)
+    render(<GraphCanvas ref={canvasRef} nodes={graphNodes} edges={filterFixtureEdges.slice(0, 2)}
+      simulationNodes={graphNodes} simulationEdges={filterFixtureEdges.slice(0, 2)} selectedNodeId={null}
+      onSelectNode={vi.fn()} onNavigateNode={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Заметка: Filter note' })
+    await waitFor(() => expect(readNodePosition('project:103')).not.toBeNull())
+    const positions = graphNodes.map((item) => readNodePosition(item.id))
+    act(() => expect(canvasRef.current.fitToView(graphNodes)).toBe(true))
+    const { x, y, k } = readViewportTransform()
+    expect(k).toBeGreaterThanOrEqual(0.1)
+    expect(k).toBeLessThanOrEqual(2.5)
+    const fittedX = positions.map((position) => position.x * k + x)
+    const fittedY = positions.map((position) => position.y * k + y)
+    expect(Math.min(...fittedX) - 18 * k).toBeGreaterThanOrEqual(47)
+    expect(Math.max(...fittedX) + 18 * k).toBeLessThanOrEqual(913)
+    expect(Math.min(...fittedY) - 18 * k).toBeGreaterThanOrEqual(47)
+    expect(Math.max(...fittedY) + 18 * k).toBeLessThanOrEqual(593)
+  })
+
+  it('fits a single node and safely no-ops for an empty visible graph', async () => {
+    const canvasRef = createRef()
+    const onlyNode = filterFixtureNodes[0]
+    const view = render(<GraphCanvas ref={canvasRef} nodes={[onlyNode]} edges={[]} selectedNodeId={null}
+      onSelectNode={vi.fn()} onNavigateNode={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Заметка: Filter note' })
+    await waitFor(() => expect(readNodePosition(onlyNode.id)).not.toBeNull())
+    act(() => expect(canvasRef.current.fitToView([onlyNode])).toBe(true))
+    const singleFit = readViewportTransform()
+    const position = readNodePosition(onlyNode.id)
+    expect(singleFit.k).toBe(2.5)
+    expect(position.x * singleFit.k + singleFit.x).toBeCloseTo(480)
+    expect(position.y * singleFit.k + singleFit.y).toBeCloseTo(320)
+
+    view.rerender(<GraphCanvas ref={canvasRef} nodes={[]} edges={[]} simulationNodes={[]} simulationEdges={[]}
+      selectedNodeId={null} onSelectNode={vi.fn()} onNavigateNode={vi.fn()} />)
+    expect(canvasRef.current.fitToView([])).toBe(false)
+  })
+
+  it('fits only visible nodes and centers the current graph without changing zoom', async () => {
+    const canvasRef = createRef()
+    const visibleNode = filterFixtureNodes[0]
+    const hiddenNode = filterFixtureNodes[2]
+    render(<GraphCanvas ref={canvasRef} nodes={[visibleNode]} edges={[]}
+      simulationNodes={[visibleNode, hiddenNode]} simulationEdges={[]} selectedNodeId={null}
+      onSelectNode={vi.fn()} onNavigateNode={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Заметка: Filter note' })
+    await waitFor(() => expect(readNodePosition(visibleNode.id)).not.toBeNull())
+    const visiblePosition = readNodePosition(visibleNode.id)
+    act(() => expect(canvasRef.current.fitToView([visibleNode])).toBe(true))
+    let transform = readViewportTransform()
+    expect(visiblePosition.x * transform.k + transform.x).toBeCloseTo(480)
+    expect(visiblePosition.y * transform.k + transform.y).toBeCloseTo(320)
+
+    act(() => canvasRef.current.zoomBy(1.5))
+    transform = readViewportTransform()
+    const zoomBeforeCenter = transform.k
+    act(() => expect(canvasRef.current.centerView([visibleNode])).toBe(true))
+    transform = readViewportTransform()
+    expect(transform.k).toBe(zoomBeforeCenter)
+    expect(visiblePosition.x * transform.k + transform.x).toBeCloseTo(480)
+    expect(visiblePosition.y * transform.k + transform.y).toBeCloseTo(320)
+  })
+
+  it('resets the viewport and keeps controls independent of the D3 simulation', async () => {
+    const canvasRef = createRef()
+    const graphNodes = filterFixtureNodes.slice(0, 2)
+    const graphEdges = []
+    const { result, rerender, unmount } = renderHook(
+      ({ viewport }) => ({ simulation: useGraphSimulation(graphNodes, graphEdges, 800, 500), viewport }),
+      { initialProps: { viewport: { x: 0, y: 0, k: 1 } } },
+    )
+    await waitFor(() => expect(result.current.simulation.simulationRef.current).not.toBeNull())
+    const simulation = result.current.simulation.simulationRef.current.simulation
+    const restart = vi.spyOn(simulation, 'restart')
+    render(<GraphCanvas ref={canvasRef} nodes={graphNodes} edges={[]} simulationNodes={graphNodes}
+      simulationEdges={[]} selectedNodeId={null} onSelectNode={vi.fn()} onNavigateNode={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Заметка: Filter note' })
+    act(() => {
+      canvasRef.current.zoomBy(1.8)
+      canvasRef.current.centerView(graphNodes)
+      canvasRef.current.fitToView(graphNodes)
+      canvasRef.current.resetView()
+    })
+    rerender({ viewport: { x: 100, y: 50, k: 1.8 } })
+    expect(readViewportTransform()).toEqual({ x: 0, y: 0, k: 1 })
+    expect(restart).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('preserves the camera through filters, Inspector selection, and pagination', async () => {
+    getGraphPage
+      .mockResolvedValueOnce({ ...loadedPage, nodes: filterFixtureNodes.slice(0, 2), totalNodes: 4, hasMore: true, limit: 2 })
+      .mockResolvedValueOnce({ ...loadedPage, nodes: filterFixtureNodes.slice(2), totalNodes: 4, hasMore: false, limit: 2, offset: 2 })
+    getGraphEdgesPage.mockResolvedValue({ edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
+    render(<MemoryRouter initialEntries={['/notes/graph']}>
+      <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+    </MemoryRouter>)
+    await screen.findByRole('button', { name: 'Заметка: Filter note' })
+    fireEvent.click(screen.getByRole('button', { name: 'Увеличить масштаб' }))
+    const cameraBeforeFilters = document.querySelector('[data-testid="graph-viewport"]').getAttribute('transform')
+    fireEvent.click(screen.getByTestId('graph-filter-project'))
+    fireEvent.click(screen.getByTestId('graph-relationship-filter-references'))
+    expect(document.querySelector('[data-testid="graph-viewport"]').getAttribute('transform')).toBe(cameraBeforeFilters)
+    fireEvent.click(screen.getByRole('button', { name: 'Заметка: Filter note' }))
+    expect(await screen.findByRole('heading', { name: 'Filter note' })).toBeTruthy()
+    expect(document.querySelector('[data-testid="graph-viewport"]').getAttribute('transform')).toBe(cameraBeforeFilters)
+    fireEvent.click(screen.getByRole('button', { name: 'Следующая страница' }))
+    await screen.findByRole('button', { name: 'Цель: Filter goal' })
+    expect(document.querySelector('[data-testid="graph-viewport"]').getAttribute('transform')).toBe(cameraBeforeFilters)
   })
 
   it('stops the D3 simulation and removes its tick handler on unmount', async () => {

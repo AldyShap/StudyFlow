@@ -4,6 +4,7 @@ import GraphCanvas from '../features/graph/GraphCanvas'
 import { EDGE_STYLES, NODE_STYLES } from '../features/graph/graphStyles'
 import { deriveVisibleGraph } from '../features/graph/graphFilters'
 import { searchGraphNodes } from '../features/graph/graphSearch'
+import { GRAPH_ZOOM_STEP, INITIAL_GRAPH_VIEW } from '../features/graph/graphView'
 import GraphInspector from '../features/graph/GraphInspector'
 import GraphLoadState from '../features/graph/GraphLoadState'
 import { useGraphData } from '../features/graph/useGraphData'
@@ -23,6 +24,7 @@ export default function NotesGraphPage() {
   const [enabledNodeTypes, setEnabledNodeTypes] = useState(() => ({ ...DEFAULT_NODE_FILTERS }))
   const [enabledRelationshipTypes, setEnabledRelationshipTypes] = useState(() => ({ ...DEFAULT_RELATIONSHIP_FILTERS }))
   const [searchQuery, setSearchQuery] = useState('')
+  const [zoomScale, setZoomScale] = useState(INITIAL_GRAPH_VIEW.k)
   const {
     canonicalGraph, page, currentPageState, nodes, renderEdges, totalNodes, offset,
     loadState, loadError, retry, loadNext, loadPrevious,
@@ -132,12 +134,22 @@ export default function NotesGraphPage() {
           <span className="graph-toolbar-range">Загружено {nodes.length} из {totalNodes}</span>
         </div>
         <div className="graph-toolbar-actions">
-          <button className="graph-icon-button" type="button" aria-label="Уменьшить" title="Уменьшить"
-            onClick={() => canvasRef.current?.zoomBy(1 / 1.2)}>−</button>
-          <button className="graph-icon-button" type="button" aria-label="Увеличить" title="Увеличить"
-            onClick={() => canvasRef.current?.zoomBy(1.2)}>＋</button>
-          <button className="graph-toolbar-button" type="button" onClick={() => canvasRef.current?.fitToView()}>По размеру</button>
-          <button className="graph-toolbar-button" type="button" onClick={() => canvasRef.current?.resetSimulation()}>Сбросить</button>
+          <button className="graph-icon-button" type="button" aria-label="Уменьшить масштаб" title="Уменьшить масштаб"
+            onClick={() => canvasRef.current?.zoomBy(1 / GRAPH_ZOOM_STEP)}>−</button>
+          <button className="graph-icon-button" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб"
+            onClick={() => canvasRef.current?.zoomBy(GRAPH_ZOOM_STEP)}>＋</button>
+          <output className="graph-zoom-indicator" aria-label={`Масштаб графа: ${Math.round(zoomScale * 100)}%`}>
+            {Math.round(zoomScale * 100)}%
+          </output>
+          <button className="graph-toolbar-button" type="button" onClick={() => canvasRef.current?.fitToView(visibleGraph.nodes)}>
+            По размеру
+          </button>
+          <button className="graph-toolbar-button" type="button" onClick={() => canvasRef.current?.centerView(visibleGraph.nodes)}>
+            Центрировать
+          </button>
+          <button className="graph-toolbar-button" type="button" onClick={() => canvasRef.current?.resetView()}>
+            Сбросить вид
+          </button>
           <div className="graph-page-controls" aria-label="Страницы графа">
             <button className="graph-icon-button" type="button" aria-label="Предыдущая страница"
               disabled={offset === 0} onClick={loadPrevious}>‹</button>
@@ -287,6 +299,7 @@ export default function NotesGraphPage() {
         <div className="graph-canvas-panel">
           <GraphCanvas ref={canvasRef} nodes={visibleGraph.nodes} edges={visibleGraph.edges}
             simulationNodes={nodes} simulationEdges={renderEdges} selectedNodeId={canvasSelectionId}
+            onZoomChange={setZoomScale}
             onSelectNode={selectNode} onNavigateNode={openNode} />
           {!visibleGraph.nodes.length && <p className="graph-filter-empty" role="status">
             Все типы узлов скрыты. Включите хотя бы один фильтр, чтобы показать граф.
