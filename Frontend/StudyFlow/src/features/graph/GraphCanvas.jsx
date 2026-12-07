@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { useGraphSimulation } from './useGraphSimulation'
 import { EDGE_STYLES, NODE_STYLES } from './graphStyles'
 import {
@@ -50,7 +50,7 @@ function pointerPosition(event, svg, width, height) {
   return { x: (event.clientX - bounds.left) * scaleX, y: (event.clientY - bounds.top) * scaleY }
 }
 
-const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
+const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
   const { nodes, edges, selectedNodeId, onSelectNode, onNavigateNode, onZoomChange } = props
   const simulationNodes = props.simulationNodes ?? nodes
   const simulationEdges = props.simulationEdges ?? edges
@@ -63,7 +63,7 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
   const [transform, setTransform] = useState(INITIAL_GRAPH_VIEW)
   const [isTransformAnimated, setIsTransformAnimated] = useState(false)
   const [hoveredNode, setHoveredNode] = useState(null)
-  const { positions, simulationRef } = useGraphSimulation(
+  const { positionsById: positionById, simulationRef } = useGraphSimulation(
     simulationNodes, simulationEdges, size.width, size.height,
   )
 
@@ -80,7 +80,6 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
     onZoomChange?.(transform.k)
   }, [onZoomChange, transform.k])
 
-  const positionById = useMemo(() => new Map(positions.map((position) => [position.id, position])), [positions])
   useEffect(() => {
     const pendingId = pendingCenterRef.current
     const position = pendingId ? positionById.get(pendingId) : null
@@ -323,6 +322,6 @@ const GraphCanvas = forwardRef(function GraphCanvas(props, ref) {
       </div>
     </div>
   )
-})
+}))
 
 export default GraphCanvas

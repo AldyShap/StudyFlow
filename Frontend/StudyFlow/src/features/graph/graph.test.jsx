@@ -606,6 +606,7 @@ describe('Knowledge Graph frontend', () => {
     expect(getGraphEdgesPage).toHaveBeenNthCalledWith(2, expect.objectContaining({
       nodeIds: [firstNode.id], cursor: 'edge-cursor-1', limit: 500,
     }))
+    expect(getGraphEdgesPage.mock.calls[1][0].nodeIds).toBe(getGraphEdgesPage.mock.calls[0][0].nodeIds)
 
     act(() => result.current.loadNext())
     await waitFor(() => expect(result.current.offset).toBe(2))
@@ -614,6 +615,37 @@ describe('Knowledge Graph frontend', () => {
     expect(result.current.canonicalGraph.edges.size).toBe(2)
     expect(result.current.canonicalGraph.nodes.get(firstNode.id).title).toBe('Page one note')
     expect(result.current.renderEdges).toHaveLength(2)
+  })
+
+  it('keeps simulation inputs stable when an edge page adds only dangling edges', async () => {
+    const firstNode = { ...node, id: 'note:27', type: 'note', title: 'Known endpoint' }
+    const danglingEdge = { id: 'edge-dangling-only', source: firstNode.id, target: 'project:999', type: 'references', directed: true }
+    let resolveEdgePage
+    getGraphPage.mockResolvedValueOnce({ ...loadedPage, nodes: [firstNode], hasMore: false })
+    getGraphEdgesPage.mockImplementationOnce(() => new Promise((resolve) => { resolveEdgePage = resolve }))
+
+    const { result, unmount } = renderHook(() => {
+      const graph = useGraphData()
+      const simulation = useGraphSimulation(graph.nodes, graph.renderEdges, 800, 500)
+      return { graph, simulation }
+    })
+    await waitFor(() => {
+      expect(result.current.graph.currentPageState?.edgeStatus).toBe('loading')
+      expect(result.current.simulation.simulationRef.current?.nodesInput).toBe(result.current.graph.nodes)
+    })
+    const nodesReference = result.current.graph.nodes
+    const renderEdgesReference = result.current.graph.renderEdges
+    const simulation = result.current.simulation.simulationRef.current.simulation
+    const restart = vi.spyOn(simulation, 'restart')
+
+    act(() => resolveEdgePage({ edges: [danglingEdge], hasMore: false, nextCursor: null, limit: 500 }))
+    await waitFor(() => expect(result.current.graph.currentPageState?.edgeStatus).toBe('ready'))
+
+    expect(result.current.graph.canonicalGraph.edges.has(danglingEdge.id)).toBe(true)
+    expect(result.current.graph.nodes).toBe(nodesReference)
+    expect(result.current.graph.renderEdges).toBe(renderEdgesReference)
+    expect(restart).not.toHaveBeenCalled()
+    unmount()
   })
 
   it('draws a cross-page edge only after both endpoint nodes are loaded', async () => {
@@ -734,6 +766,16 @@ describe('Knowledge Graph frontend', () => {
     expect(context.nodesById.get(first.id)).toBe(original)
     expect([original.x, original.y, original.vx, original.vy]).toEqual([123, 234, 3, -4])
     expect(context.nodesById.has(second.id)).toBe(true)
+    unmount()
+  })
+
+  it('publishes simulation positions as a keyed Map for Canvas lookup', async () => {
+    const { result, unmount } = renderHook(() => useGraphSimulation([node], [], 800, 500))
+    await waitFor(() => expect(result.current.positionsById.has(node.id)).toBe(true))
+    const position = result.current.positionsById.get(node.id)
+    expect(position).toEqual(expect.objectContaining({ id: node.id }))
+    expect(Number.isFinite(position.x)).toBe(true)
+    expect(Number.isFinite(position.y)).toBe(true)
     unmount()
   })
 

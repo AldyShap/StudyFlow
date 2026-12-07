@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import GraphCanvas from '../features/graph/GraphCanvas'
 import { EDGE_STYLES, NODE_STYLES } from '../features/graph/graphStyles'
@@ -68,32 +68,32 @@ export default function NotesGraphPage() {
     return [...unique.values()]
   }, [nodeDetails.details])
 
-  function openNode(node) {
+  const openNode = useCallback((node) => {
     if (!node) return
     const [, rawId] = node.id.split(':')
     const destination = node.type === 'note' ? `/notes?note=${rawId}`
       : node.type === 'task' ? `/tasks?edit=${rawId}`
         : node.navigation_target || (node.type === 'project' ? `/projects/${rawId}` : '/goals')
     if (destination) navigate(destination)
-  }
+  }, [navigate])
 
-  function selectNode(node) {
+  const selectNode = useCallback((node) => {
     setSelectedNodeId(node?.id ?? null)
     setSelectedNodeData(node ?? null)
-  }
+  }, [])
 
-  function selectSearchResult(node) {
+  const selectSearchResult = useCallback((node) => {
     selectNode(node)
     canvasRef.current?.centerOnNode(node.id)
-  }
+  }, [selectNode])
 
-  function moveSearchSelection(direction) {
+  const moveSearchSelection = useCallback((direction) => {
     if (!searchResults.length) return
     const currentIndex = searchResults.findIndex((node) => node.id === selectedNodeId)
     const startIndex = currentIndex < 0 ? (direction > 0 ? -1 : 0) : currentIndex
     const nextIndex = (startIndex + direction + searchResults.length) % searchResults.length
     selectSearchResult(searchResults[nextIndex])
-  }
+  }, [searchResults, selectedNodeId, selectSearchResult])
 
   if (loadState !== 'ready') {
     return (

@@ -10,6 +10,7 @@
     "test": "npm run test:existing && vitest run",
     "test:existing": "node --test src/features/auth/loginFlow.test.js src/features/calendar/calendarDates.test.js src/features/notifications/notificationsApi.test.js",
     "test:auth": "node --test src/features/auth/loginFlow.test.js",
+    "bench:graph": "node scripts/graph-performance-benchmark.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

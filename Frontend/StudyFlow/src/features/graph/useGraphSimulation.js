@@ -24,7 +24,7 @@ function createNodeRecords(nodes, width, height) {
 }
 
 export function useGraphSimulation(nodes, edges, width, height, resetKey = 0) {
-  const [positions, setPositions] = useState([])
+  const [positionsById, setPositionsById] = useState(() => new Map())
   const simulationRef = useRef(null)
   const inputRef = useRef({ nodes, edges, width, height })
 
@@ -73,7 +73,7 @@ export function useGraphSimulation(nodes, edges, width, height, resetKey = 0) {
       lastUpdate = now
       cancelAnimationFrame(animationFrame)
       animationFrame = requestAnimationFrame(() => {
-        setPositions(context.simulationNodes.map(({ id, x, y }) => ({ id, x, y })))
+        setPositionsById(new Map(context.simulationNodes.map(({ id, x, y }) => [id, { id, x, y }])))
       })
     })
     simulation.restart()
@@ -129,5 +129,5 @@ export function useGraphSimulation(nodes, edges, width, height, resetKey = 0) {
     else context.simulation.alpha(Math.max(context.simulation.alpha(), 0.12)).restart()
   }, [nodes, edges, width, height, resetKey])
 
-  return { positions, simulationRef }
+  return { positionsById, simulationRef }
 }

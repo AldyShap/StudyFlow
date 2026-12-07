@@ -14,22 +14,32 @@ function emptyGraph() {
 }
 
 function mergeIntoGraph(graph, incomingNodes = [], incomingEdges = []) {
-  let changed = false
-  const nodes = new Map(graph.nodes)
-  const edges = new Map(graph.edges)
+  let nodes = graph.nodes
+  let edges = graph.edges
   for (const node of incomingNodes) {
     if (node?.id && !nodes.has(node.id)) {
+      if (nodes === graph.nodes) nodes = new Map(graph.nodes)
       nodes.set(node.id, node)
-      changed = true
     }
   }
   for (const edge of incomingEdges) {
     if (edge?.id && edge.source && edge.target && !edges.has(String(edge.id))) {
+      if (edges === graph.edges) edges = new Map(graph.edges)
       edges.set(String(edge.id), { ...edge, id: String(edge.id) })
-      changed = true
     }
   }
-  return changed ? { nodes, edges } : graph
+  return nodes === graph.nodes && edges === graph.edges ? graph : { nodes, edges }
+}
+
+function deriveRenderableEdges(graph) {
+  const nodeIds = new Set(graph.nodes.keys())
+  return [...graph.edges.values()].filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target))
+}
+
+function keepPreviousArrayWhenEqual(previous, next) {
+  return previous.length === next.length && previous.every((value, index) => value === next[index])
+    ? previous
+    : next
 }
 
 function normalizeError(error) {
@@ -40,6 +50,8 @@ function normalizeError(error) {
 export function useGraphData() {
   const [canonicalGraph, setCanonicalGraph] = useState(emptyGraph)
   const canonicalGraphRef = useRef(canonicalGraph)
+  const [renderEdges, setRenderEdges] = useState([])
+  const renderEdgesRef = useRef(renderEdges)
   const [pagesByOffset, setPagesByOffset] = useState(new Map())
   const pagesRef = useRef(pagesByOffset)
   const [offset, setOffset] = useState(0)
@@ -64,8 +76,14 @@ export function useGraphData() {
   const mergeGraph = useCallback((nodes, edges) => {
     const nextGraph = mergeIntoGraph(canonicalGraphRef.current, nodes, edges)
     if (nextGraph !== canonicalGraphRef.current) {
+      const nextRenderableEdges = keepPreviousArrayWhenEqual(
+        renderEdgesRef.current,
+        deriveRenderableEdges(nextGraph),
+      )
+      renderEdgesRef.current = nextRenderableEdges
       canonicalGraphRef.current = nextGraph
       setCanonicalGraph(nextGraph)
+      setRenderEdges(nextRenderableEdges)
     }
   }, [])
 
@@ -75,6 +93,8 @@ export function useGraphData() {
     const nextGraph = emptyGraph()
     canonicalGraphRef.current = nextGraph
     setCanonicalGraph(nextGraph)
+    renderEdgesRef.current = []
+    setRenderEdges(renderEdgesRef.current)
     const nextPages = new Map()
     pagesRef.current = nextPages
     setPagesByOffset(nextPages)
@@ -122,6 +142,7 @@ export function useGraphData() {
         }
 
         if (pageData.nodes.length) {
+          const pageNodeIds = [...new Set(pageData.nodes.map((node) => node.id))]
           let cursor = null
           const seenCursors = new Set()
           let edgePageCount = 0
@@ -130,7 +151,7 @@ export function useGraphData() {
               throw new Error('Превышено допустимое число страниц связей для этой страницы графа.')
             }
             const edgePage = await getGraphEdgesPage({
-              nodeIds: [...new Set(pageData.nodes.map((node) => node.id))],
+              nodeIds: pageNodeIds,
               limit: GRAPH_EDGE_PAGE_SIZE,
               cursor,
               signal: controller.signal,
@@ -171,13 +192,8 @@ export function useGraphData() {
   }, [offset, retryKey, updatePage, mergeGraph])
 
   const currentPage = pagesByOffset.get(offset) ?? null
-  const nodes = useMemo(() => [...canonicalGraph.nodes.values()], [canonicalGraph])
-  const nodeIds = useMemo(() => new Set(canonicalGraph.nodes.keys()), [canonicalGraph])
-  const edges = useMemo(() => [...canonicalGraph.edges.values()], [canonicalGraph])
-  const renderEdges = useMemo(
-    () => edges.filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target)),
-    [edges, nodeIds],
-  )
+  const nodes = useMemo(() => [...canonicalGraph.nodes.values()], [canonicalGraph.nodes])
+  const edges = useMemo(() => [...canonicalGraph.edges.values()], [canonicalGraph.edges])
   const loadState = nodes.length > 0 ? 'ready'
     : currentPage?.nodeStatus === 'error' ? 'error'
       : currentPage?.nodeStatus === 'ready' ? 'ready' : 'loading'
