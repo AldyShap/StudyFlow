@@ -270,6 +270,11 @@ describe('Knowledge Graph frontend', () => {
     const panned = viewport.getAttribute('transform')
     fireEvent.wheel(svg, { deltaY: -100, clientX: 100, clientY: 100 })
     expect(viewport.getAttribute('transform')).not.toBe(panned)
+    expect(viewport.style.transition).toContain('transform')
+    fireEvent.pointerDown(svg, { pointerId: 2, clientX: 20, clientY: 30 })
+    fireEvent.pointerMove(svg, { pointerId: 2, clientX: 35, clientY: 45 })
+    expect(viewport.style.transition).toBe('none')
+    fireEvent.pointerUp(svg, { pointerId: 2, clientX: 35, clientY: 45 })
   })
 
   it('zooms in and out, reports the current scale, and clamps the zoom range', async () => {
@@ -408,6 +413,10 @@ describe('Knowledge Graph frontend', () => {
     </MemoryRouter>)
     await screen.findByRole('button', { name: 'Заметка: Filter note' })
     fireEvent.click(screen.getByRole('button', { name: 'Увеличить масштаб' }))
+    const svg = document.querySelector('.graph-canvas-svg')
+    fireEvent.pointerDown(svg, { pointerId: 3, clientX: 20, clientY: 30 })
+    fireEvent.pointerMove(svg, { pointerId: 3, clientX: 50, clientY: 70 })
+    fireEvent.pointerUp(svg, { pointerId: 3, clientX: 50, clientY: 70 })
     const cameraBeforeFilters = document.querySelector('[data-testid="graph-viewport"]').getAttribute('transform')
     fireEvent.click(screen.getByTestId('graph-filter-project'))
     fireEvent.click(screen.getByTestId('graph-relationship-filter-references'))

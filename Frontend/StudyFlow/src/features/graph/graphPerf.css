@@ -1,0 +1,10 @@
+.browser-profile-page { width: min(100%, 110rem); max-width: none; padding: 1rem; }
+.browser-profile-page > h1 { margin: 0 0 .5rem; font-size: 1.5rem; }
+.browser-profile-page > pre { max-height: 8rem; overflow: auto; color: var(--color-muted); font-size: .72rem; }
+.browser-profile-actions { display: flex; flex-wrap: wrap; gap: .4rem; padding: .5rem; }
+.browser-profile-actions button, .browser-profile-actions input { padding: .45rem .65rem; border: 1px solid var(--color-border); border-radius: .5rem; background: var(--color-surface); color: var(--color-text); }
+.browser-profile-page .graph-canvas { height: min(66vh, 58rem); min-height: 32rem; }
+.browser-profile-page table { width: 100%; margin-top: 1rem; border-collapse: collapse; font-size: .75rem; }
+.browser-profile-page th, .browser-profile-page td { padding: .4rem; border-bottom: 1px solid var(--color-border); text-align: left; }
+.browser-profile-page details { margin: 1rem 0; }
+.browser-profile-page details pre { max-height: 28rem; overflow: auto; white-space: pre-wrap; font-size: .7rem; }

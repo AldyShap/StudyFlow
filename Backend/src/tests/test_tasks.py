@@ -79,3 +79,21 @@ async def test_task_api_rejects_project_owned_by_another_user(auth_client, clien
         "title": "Cross user link", "project_id": project_id,
     })
     assert created.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_task_status_and_delete_persist(auth_client):
+    created = await auth_client.post("/tasks/", json={"title": "Status and deletion"})
+    assert created.status_code == 201, created.text
+    task_id = created.json()["task"]["id"]
+
+    completed = await auth_client.patch(f"/tasks/{task_id}/status", json={"status": "completed"})
+    assert completed.status_code == 200, completed.text
+    fetched = await auth_client.get(f"/tasks/{task_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["status"] == "completed"
+
+    removed = await auth_client.delete(f"/tasks/{task_id}")
+    assert removed.status_code == 200, removed.text
+    missing = await auth_client.get(f"/tasks/{task_id}")
+    assert missing.status_code == 404

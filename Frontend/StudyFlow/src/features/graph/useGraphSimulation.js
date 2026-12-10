@@ -7,7 +7,11 @@ import {
   forceSimulation,
 } from 'd3-force'
 
-const TICK_INTERVAL_MS = 36
+function renderInterval(nodeCount) {
+  if (nodeCount > 600) return 100
+  if (nodeCount > 300) return 60
+  return 36
+}
 
 function initialPosition(index, width, height) {
   const angle = index * Math.PI * (3 - Math.sqrt(5))
@@ -23,7 +27,23 @@ function createNodeRecords(nodes, width, height) {
   return nodes.map((node, index) => ({ id: node.id, ...initialPosition(index, width, height) }))
 }
 
-export function useGraphSimulation(nodes, edges, width, height, resetKey = 0) {
+function snapshotPositions(nodesById) {
+  return new Map([...nodesById].map(([id, node]) => [id, { id, x: node.x, y: node.y }]))
+}
+
+function profileForce(name, force) {
+  if (typeof window === 'undefined' || !window.__GRAPH_FORCE_PROFILING__) return force
+  const profiled = (alpha) => {
+    const started = performance.now()
+    force(alpha)
+    const timings = window.__GRAPH_FORCE_TIMINGS__
+    if (timings) (timings[name] ??= []).push(performance.now() - started)
+  }
+  profiled.initialize = (...args) => force.initialize?.(...args)
+  return profiled
+}
+
+export function useGraphSimulation(nodes, edges, width, height, resetKey = 0, onTick) {
   const [positionsById, setPositionsById] = useState(() => new Map())
   const simulationRef = useRef(null)
   const inputRef = useRef({ nodes, edges, width, height })
@@ -39,13 +59,14 @@ export function useGraphSimulation(nodes, edges, width, height, resetKey = 0) {
       .filter((edge) => edge.source && edge.target)
       .map((edge) => ({ id: edge.id, source: edge.source, target: edge.target }))
     const linkForce = forceLink(links).id((node) => node.id).distance(105).strength(0.45)
-    const collisionForce = forceCollide(collisionRadius(simulationNodes.length)).iterations(2)
+    const collisionForce = forceCollide(collisionRadius(simulationNodes.length)).iterations(1)
     const centerForce = forceCenter(input.width / 2, input.height / 2)
+    const chargeForce = forceManyBody().strength(-390).theta(1.05).distanceMax(520)
     const simulation = forceSimulation(simulationNodes)
-      .force('link', linkForce)
-      .force('charge', forceManyBody().strength(-390))
-      .force('collide', collisionForce)
-      .force('center', centerForce)
+      .force('link', profileForce('link', linkForce))
+      .force('charge', profileForce('charge', chargeForce))
+      .force('collide', profileForce('collide', collisionForce))
+      .force('center', profileForce('center', centerForce))
       .alpha(1)
       .alphaMin(0.06)
       .stop()
@@ -62,18 +83,32 @@ export function useGraphSimulation(nodes, edges, width, height, resetKey = 0) {
       edgesInput: input.edges,
       width: input.width,
       height: input.height,
+      publishedPositions: false,
+      displayPositions: snapshotPositions(new Map(simulationNodes.map((node) => [node.id, node]))),
     }
     simulationRef.current = context
 
     let animationFrame = 0
     let lastUpdate = 0
+    const tickIntervalMs = renderInterval(simulationNodes.length)
     simulation.on('tick.graph', () => {
       const now = performance.now()
-      if (now - lastUpdate < TICK_INTERVAL_MS) return
+      if (now - lastUpdate < tickIntervalMs) return
       lastUpdate = now
       cancelAnimationFrame(animationFrame)
       animationFrame = requestAnimationFrame(() => {
-        setPositionsById(new Map(context.simulationNodes.map(({ id, x, y }) => [id, { id, x, y }])))
+        for (const [id, node] of context.nodesById) {
+          const position = context.displayPositions.get(id)
+          if (position) {
+            position.x = node.x
+            position.y = node.y
+          }
+        }
+        if (!context.publishedPositions) {
+          context.publishedPositions = true
+          setPositionsById(new Map(context.displayPositions))
+        }
+        onTick?.(context)
       })
     })
     simulation.restart()
@@ -84,7 +119,7 @@ export function useGraphSimulation(nodes, edges, width, height, resetKey = 0) {
       cancelAnimationFrame(animationFrame)
       if (simulationRef.current === context) simulationRef.current = null
     }
-  }, [resetKey])
+  }, [onTick, resetKey])
 
   useEffect(() => {
     const context = simulationRef.current
@@ -124,6 +159,9 @@ export function useGraphSimulation(nodes, edges, width, height, resetKey = 0) {
     context.linkForce.links(links)
     context.collisionForce.radius(collisionRadius(simulationNodes.length))
     context.centerForce.x(width / 2).y(height / 2)
+
+    context.displayPositions = snapshotPositions(nodesById)
+    setPositionsById(new Map(context.displayPositions))
 
     if (nodesChanged || edgesChanged) context.simulation.alpha(0.35).restart()
     else context.simulation.alpha(Math.max(context.simulation.alpha(), 0.12)).restart()

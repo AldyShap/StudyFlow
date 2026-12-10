@@ -1,4 +1,4 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { useGraphSimulation } from './useGraphSimulation'
 import { EDGE_STYLES, NODE_STYLES } from './graphStyles'
 import {
@@ -56,40 +56,106 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
   const simulationEdges = props.simulationEdges ?? edges
   const containerRef = useRef(null)
   const svgRef = useRef(null)
+  const viewportRef = useRef(null)
   const gestureRef = useRef(null)
   const pendingCenterRef = useRef(null)
   const transformAnimationRef = useRef(null)
+  const transformRef = useRef({ ...INITIAL_GRAPH_VIEW })
+  const nodeElementsRef = useRef(new Map())
+  const edgeElementsRef = useRef(new Map())
   const [size, setSize] = useState({ width: 960, height: 640 })
-  const [transform, setTransform] = useState(INITIAL_GRAPH_VIEW)
-  const [isTransformAnimated, setIsTransformAnimated] = useState(false)
   const [hoveredNode, setHoveredNode] = useState(null)
+  const renderSimulationFrame = useCallback((context) => {
+    for (const [id, element] of nodeElementsRef.current) {
+      const position = context.displayPositions.get(id) ?? context.nodesById.get(id)
+      if (position) {
+        const transformValue = `translate(${position.x} ${position.y})`
+        if (element.getAttribute('transform') !== transformValue) element.setAttribute('transform', transformValue)
+      }
+    }
+    for (const [id, element] of edgeElementsRef.current) {
+      const link = context.linksById.get(id)
+      if (!link?.source || !link?.target || typeof link.source !== 'object' || typeof link.target !== 'object') continue
+      const x1 = String(link.source.x)
+      const y1 = String(link.source.y)
+      const x2 = String(link.target.x)
+      const y2 = String(link.target.y)
+      if (element.getAttribute('x1') !== x1) element.setAttribute('x1', x1)
+      if (element.getAttribute('y1') !== y1) element.setAttribute('y1', y1)
+      if (element.getAttribute('x2') !== x2) element.setAttribute('x2', x2)
+      if (element.getAttribute('y2') !== y2) element.setAttribute('y2', y2)
+    }
+  }, [])
   const { positionsById: positionById, simulationRef } = useGraphSimulation(
-    simulationNodes, simulationEdges, size.width, size.height,
+    simulationNodes, simulationEdges, size.width, size.height, 0, renderSimulationFrame,
   )
+  const nodeRefCallbacks = useMemo(() => new Map(nodes.map((node) => [node.id, (element) => {
+    if (!element) {
+      nodeElementsRef.current.delete(node.id)
+      return
+    }
+    nodeElementsRef.current.set(node.id, element)
+    const context = simulationRef.current
+    const position = context?.displayPositions.get(node.id) ?? context?.nodesById.get(node.id)
+    if (position) element.setAttribute('transform', `translate(${position.x} ${position.y})`)
+  }])), [nodes, simulationRef])
+  const edgeRefCallbacks = useMemo(() => new Map(edges.map((edge) => [String(edge.id), (element) => {
+    const id = String(edge.id)
+    if (!element) {
+      edgeElementsRef.current.delete(id)
+      return
+    }
+    edgeElementsRef.current.set(id, element)
+    const link = simulationRef.current?.linksById.get(id)
+    if (!link?.source || !link?.target || typeof link.source !== 'object' || typeof link.target !== 'object') return
+    element.setAttribute('x1', String(link.source.x))
+    element.setAttribute('y1', String(link.source.y))
+    element.setAttribute('x2', String(link.target.x))
+    element.setAttribute('y2', String(link.target.y))
+  }])), [edges, simulationRef])
 
-  function transitionTransform(nextTransform) {
-    setIsTransformAnimated(true)
-    setTransform(nextTransform)
+  const applyTransform = useCallback((nextTransform, animated = false) => {
+    const current = transformRef.current
+    const resolved = typeof nextTransform === 'function' ? nextTransform(current) : nextTransform
+    transformRef.current = resolved
+    const viewport = viewportRef.current
+    if (viewport) {
+      viewport.style.transition = animated ? 'transform 200ms ease-out' : 'none'
+      viewport.setAttribute('transform', `translate(${resolved.x} ${resolved.y}) scale(${resolved.k})`)
+    }
     clearTimeout(transformAnimationRef.current)
-    transformAnimationRef.current = setTimeout(() => setIsTransformAnimated(false), 220)
-  }
+    if (animated) {
+      transformAnimationRef.current = setTimeout(() => {
+        if (viewportRef.current === viewport) viewport.style.transition = ''
+      }, 220)
+    }
+    onZoomChange?.(resolved.k)
+  }, [onZoomChange])
+
+  const setViewportElement = useCallback((element) => {
+    viewportRef.current = element
+    if (element) {
+      const { x, y, k } = transformRef.current
+      element.setAttribute('transform', `translate(${x} ${y}) scale(${k})`)
+    }
+  }, [])
 
   useEffect(() => () => clearTimeout(transformAnimationRef.current), [])
 
   useEffect(() => {
-    onZoomChange?.(transform.k)
-  }, [onZoomChange, transform.k])
+    onZoomChange?.(transformRef.current.k)
+  }, [onZoomChange])
 
   useEffect(() => {
     const pendingId = pendingCenterRef.current
     const position = pendingId ? positionById.get(pendingId) : null
     if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return
-    transitionTransform((current) => {
+    applyTransform((current) => {
       const k = clampGraphZoom(Math.max(current.k, 1.2))
       return { k, x: size.width / 2 - position.x * k, y: size.height / 2 - position.y * k }
-    })
+    }, true)
     pendingCenterRef.current = null
-  }, [positionById, size])
+  }, [applyTransform, positionById, size])
   const connectedIds = useMemo(() => {
     if (!selectedNodeId) return new Set()
     const connected = new Set([selectedNodeId])
@@ -113,11 +179,11 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
       const availableWidth = Math.max(1, size.width - GRAPH_VIEW_PADDING * 2)
       const availableHeight = Math.max(1, size.height - GRAPH_VIEW_PADDING * 2)
       const k = clampGraphZoom(Math.min(availableWidth / graphWidth, availableHeight / graphHeight, MAX_GRAPH_ZOOM))
-      transitionTransform({
+      applyTransform({
         k,
         x: size.width / 2 - ((minX + maxX) / 2) * k,
         y: size.height / 2 - ((minY + maxY) / 2) * k,
-      })
+      }, true)
       return true
     },
     centerView(targetNodes = nodes) {
@@ -125,11 +191,11 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
       if (!bounds) return false
       const centerX = (bounds.minX + bounds.maxX) / 2
       const centerY = (bounds.minY + bounds.maxY) / 2
-      transitionTransform((current) => ({
+      applyTransform((current) => ({
         ...current,
         x: size.width / 2 - centerX * current.k,
         y: size.height / 2 - centerY * current.k,
-      }))
+      }), true)
       return true
     },
     centerOnNode(nodeId) {
@@ -139,23 +205,23 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
         return false
       }
       pendingCenterRef.current = null
-      const k = clampGraphZoom(Math.max(transform.k, 1.2))
-      transitionTransform({ k, x: size.width / 2 - position.x * k, y: size.height / 2 - position.y * k })
+      const k = clampGraphZoom(Math.max(transformRef.current.k, 1.2))
+      applyTransform({ k, x: size.width / 2 - position.x * k, y: size.height / 2 - position.y * k }, true)
       return true
     },
     resetView() {
       pendingCenterRef.current = null
-      transitionTransform({ ...INITIAL_GRAPH_VIEW })
+      applyTransform({ ...INITIAL_GRAPH_VIEW }, true)
     },
     zoomBy(factor) {
-      transitionTransform((current) => {
+      applyTransform((current) => {
         const k = clampGraphZoom(current.k * factor)
         const ratio = k / current.k
         return { k, x: size.width / 2 - (size.width / 2 - current.x) * ratio,
           y: size.height / 2 - (size.height / 2 - current.y) * ratio }
-      })
+      }, true)
     },
-  }), [nodes, positionById, simulationNodes, size, transform.k])
+  }), [applyTransform, nodes, positionById, simulationNodes, size])
 
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined' || !containerRef.current) return undefined
@@ -170,7 +236,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
   function startPan(event) {
     if (event.target !== svgRef.current && event.target.dataset?.canvasBackground !== 'true') return
     const point = pointerPosition(event, svgRef.current, size.width, size.height)
-    gestureRef.current = { kind: 'pan', startX: point.x, startY: point.y, transform }
+    gestureRef.current = { kind: 'pan', startX: point.x, startY: point.y, transform: transformRef.current }
     svgRef.current.setPointerCapture?.(event.pointerId)
   }
 
@@ -179,6 +245,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
     const point = pointerPosition(event, svgRef.current, size.width, size.height)
     const simulationNode = simulationRef.current?.nodesById.get(node.id)
     if (!simulationNode) return
+    const transform = transformRef.current
     const world = { x: (point.x - transform.x) / transform.k, y: (point.y - transform.y) / transform.k }
     simulationNode.fx = world.x
     simulationNode.fy = world.y
@@ -191,13 +258,14 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
     if (!gesture) return
     const point = pointerPosition(event, svgRef.current, size.width, size.height)
     if (gesture.kind === 'pan') {
-      setTransform({ ...gesture.transform, x: gesture.transform.x + point.x - gesture.startX,
+      applyTransform({ ...gesture.transform, x: gesture.transform.x + point.x - gesture.startX,
         y: gesture.transform.y + point.y - gesture.startY })
       return
     }
     if (gesture.kind === 'drag') {
       const simulationNode = simulationRef.current?.nodesById.get(gesture.nodeId)
       if (!simulationNode) return
+      const transform = transformRef.current
       simulationNode.fx = (point.x - transform.x) / transform.k
       simulationNode.fy = (point.y - transform.y) / transform.k
       simulationRef.current.simulation.alpha(0.18).restart()
@@ -219,12 +287,12 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
   function zoomAt(event) {
     event.preventDefault()
     const point = pointerPosition(event, svgRef.current, size.width, size.height)
-    transitionTransform((current) => {
+    applyTransform((current) => {
       const k = clampGraphZoom(current.k * (event.deltaY < 0 ? 1.12 : 1 / 1.12))
       const ratio = k / current.k
       return { k, x: point.x - (point.x - current.x) * ratio,
         y: point.y - (point.y - current.y) * ratio }
-    })
+    }, true)
   }
 
   return (
@@ -253,8 +321,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
           </marker>
         </defs>
         <rect width={size.width} height={size.height} fill="transparent" data-canvas-background="true" />
-        <g className={`graph-viewport${isTransformAnimated ? ' is-animated' : ''}`} data-testid="graph-viewport"
-          transform={`translate(${transform.x} ${transform.y}) scale(${transform.k})`}>
+        <g ref={setViewportElement} className="graph-viewport" data-testid="graph-viewport">
           <g className="graph-edges">
             {edges.map((edge) => {
               const source = positionById.get(edge.source)
@@ -263,7 +330,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
               const style = EDGE_STYLES[edge.type] ?? EDGE_STYLES.related_to
               const active = !selectedNodeId || edge.source === selectedNodeId || edge.target === selectedNodeId
               return (
-                <line key={edge.id} x1={source.x} y1={source.y} x2={target.x} y2={target.y}
+                <line key={edge.id} ref={edgeRefCallbacks.get(String(edge.id))}
                   stroke={style.color} strokeDasharray={style.dash} strokeWidth={active ? 1.8 : 1}
                   opacity={active ? 0.75 : 0.12} markerEnd={edge.directed ? 'url(#graph-arrow)' : undefined}
                   data-edge-type={edge.type} />
@@ -279,8 +346,8 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
               const connected = !selectedNodeId || connectedIds.has(node.id)
               const title = node.title || 'Без названия'
               return (
-                <g key={node.id} className={`graph-node${selected ? ' is-selected' : ''}${connected ? '' : ' is-dimmed'}`}
-                  data-node-id={node.id} transform={`translate(${position.x} ${position.y})`} role="button" tabIndex={0}
+                <g key={node.id} ref={nodeRefCallbacks.get(node.id)} className={`graph-node${selected ? ' is-selected' : ''}${connected ? '' : ' is-dimmed'}`}
+                  data-node-id={node.id} role="button" tabIndex={0}
                   aria-label={`${style.label}: ${title}`} aria-pressed={selected}
                   onPointerDown={(event) => startDrag(event, node)}
                   onClick={(event) => { event.stopPropagation(); pendingCenterRef.current = null; onSelectNode(node) }}

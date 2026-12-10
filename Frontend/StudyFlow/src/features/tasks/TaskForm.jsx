@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { getApiErrorMessage } from '../../lib/api/errors'
+import { getProjects } from '../projects/projectsApi'
 
 const STATUS_OPTIONS = [
   { value: 'In Progress', label: 'В процессе' },
@@ -15,7 +17,18 @@ export default function TaskForm({ task, initialDeadline = '', isSaving, onCance
   const [status, setStatus] = useState(task?.status ?? 'In Progress')
   const [category, setCategory] = useState(task?.category ?? 'Study')
   const [deadline, setDeadline] = useState(dateTimeInputValue(task?.deadline) || initialDeadline)
+  const [projectId, setProjectId] = useState(task?.project_id ? String(task.project_id) : '')
+  const [projects, setProjects] = useState([])
+  const [projectsError, setProjectsError] = useState('')
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    getProjects({ limit: 100, sortBy: 'created_at', sortOrder: 'desc' })
+      .then((items) => { if (active) setProjects(items) })
+      .catch((loadError) => { if (active) setProjectsError(getApiErrorMessage(loadError)) })
+    return () => { active = false }
+  }, [])
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -31,6 +44,7 @@ export default function TaskForm({ task, initialDeadline = '', isSaving, onCance
         // The API stores deadlines as TIMESTAMP WITHOUT TIME ZONE, so send the
         // wall-clock value from datetime-local without adding a UTC offset.
         deadline: deadline || null,
+        project_id: projectId ? Number(projectId) : null,
       })
     } catch (saveError) {
       setError(saveError?.message || 'Не удалось сохранить задачу.')
@@ -61,6 +75,15 @@ export default function TaskForm({ task, initialDeadline = '', isSaving, onCance
             required
             placeholder="Например, повторить тему по алгебре"
           />
+        </label>
+
+        <label className="task-field task-field-wide">
+          <span>Проект <small>необязательно</small></span>
+          <select name="project_id" value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+            <option value="">Без проекта</option>
+            {projects.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
+          </select>
+          {projectsError && <small role="alert">Не удалось загрузить проекты: {projectsError}</small>}
         </label>
 
         <label className="task-field task-field-wide">
