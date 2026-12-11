@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { EDGE_STYLES } from './graphStyles'
 
 const TYPE_LABELS = { note: 'Заметка', project: 'Проект', task: 'Задача', goal: 'Цель' }
@@ -13,13 +14,15 @@ function formatValue(value) {
   return String(value)
 }
 
-export default function GraphInspector({ node, onOpen, details, detailState = 'idle', detailError = '', projectProgress, relatedNodes = [], edges = [], onSelectRelated, onRetryDetails }) {
+function GraphInspector({ node, hiddenByFilters = false, onOpen, details, detailState = 'idle', detailError = '', projectProgress, relatedNodes = [], edges = [], onSelectRelated, onRetryDetails }) {
   if (!node) {
     return (
       <aside className="graph-inspector graph-inspector-empty" aria-label="Информация об элементе">
         <span className="graph-inspector-icon" aria-hidden="true">⌖</span>
-        <h2>Выберите элемент</h2>
-        <p>Нажмите на узел, чтобы посмотреть его сведения.</p>
+        <h2>{hiddenByFilters ? 'Элемент скрыт фильтрами' : 'Выберите элемент'}</h2>
+        <p>{hiddenByFilters
+          ? 'Включите тип этого элемента в фильтрах, чтобы снова показать сведения.'
+          : 'Нажмите на узел, чтобы посмотреть его сведения.'}</p>
       </aside>
     )
   }
@@ -92,3 +95,5 @@ export default function GraphInspector({ node, onOpen, details, detailState = 'i
     </aside>
   )
 }
+
+export default memo(GraphInspector)

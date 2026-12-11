@@ -1,7 +1,10 @@
+import base64
+import hashlib
+import json
 from collections import defaultdict
 
 from fastapi import HTTPException
-from sqlalchemy import func, literal, or_, select, union_all
+from sqlalchemy import Boolean, String, and_, cast, func, literal, or_, select, union_all
 from sqlalchemy.exc import IntegrityError
 
 from models import GraphRelationshipORM, MonthGoalORM, NoteORM, ProjectORM, TaskORM
@@ -15,10 +18,130 @@ ENTITY_MODELS = {
 TYPE_ORDER = {"note": 0, "project": 1, "task": 2, "goal": 3}
 MAX_RESPONSE_EDGES = 5000
 MAX_LOCAL_EDGES = 2000
+EDGE_QUERY_TYPES = {"belongs_to", "references", "related_to", "depends_on", "blocks"}
 
 
 def entity_key(entity_type: str, entity_id: int) -> str:
     return f"{entity_type}:{entity_id}"
+
+
+def _edge_cursor_fingerprint(user_id: int, node_keys: list[str], relationship_types: list[str], limit: int) -> str:
+    canonical = json.dumps({"user_id": user_id, "node_ids": node_keys,
+                            "relationship_types": relationship_types, "limit": limit},
+                           separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _encode_edge_cursor(fingerprint: str, position: list[str]) -> str:
+    payload = json.dumps({"v": 1, "f": fingerprint, "p": position}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_edge_cursor(cursor: str, fingerprint: str) -> list[str]:
+    from fastapi import HTTPException
+
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        payload = json.loads(raw)
+        position = payload["p"]
+        if (payload.get("v") != 1 or payload.get("f") != fingerprint
+                or not isinstance(position, list) or len(position) != 4
+                or any(not isinstance(value, str) for value in position)):
+            raise ValueError("Invalid cursor payload")
+        return position
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=422, detail="Invalid or mismatched graph edge cursor") from error
+
+
+def _after_edge_position(columns, position: list[str]):
+    parts = []
+    equal_prefix = []
+    for column, value in zip(columns, position):
+        parts.append(and_(*equal_prefix, column > value))
+        equal_prefix.append(column == value)
+    return or_(*parts)
+
+
+async def get_edges_for_nodes(session, user_id: int, node_ids: list[str], relationship_types,
+                              limit: int, cursor: str | None):
+    """Return user-owned graph edges incident to any supplied node key.
+
+    Edges may reference a node that was not in the supplied batch; this is
+    required to preserve cross-page relationships in a progressively loaded graph.
+    """
+    node_keys = sorted(set(node_ids))
+    chosen_types = sorted(set(relationship_types or []))
+    if any(value not in EDGE_QUERY_TYPES for value in chosen_types):
+        raise HTTPException(status_code=422, detail="Unsupported relationship type")
+
+    fingerprint = _edge_cursor_fingerprint(user_id, node_keys, chosen_types, limit)
+    position = _decode_edge_cursor(cursor, fingerprint) if cursor else None
+    if not node_keys:
+        return {"edges": [], "has_more": False, "next_cursor": None, "limit": limit}
+    ids_by_type = defaultdict(list)
+    for key in node_keys:
+        entity_type, entity_id = key.split(":", 1)
+        ids_by_type[entity_type].append(int(entity_id))
+
+    explicit = select(
+        cast(GraphRelationshipORM.id, String).label("edge_id"),
+        GraphRelationshipORM.source_key.label("source"),
+        GraphRelationshipORM.target_key.label("target"),
+        GraphRelationshipORM.relationship_type.label("edge_type"),
+        (GraphRelationshipORM.relationship_type != "related_to").label("directed"),
+    ).where(
+        GraphRelationshipORM.user_id == user_id,
+        or_(GraphRelationshipORM.source_key.in_(node_keys),
+            GraphRelationshipORM.target_key.in_(node_keys)),
+    )
+    if chosen_types:
+        explicit = explicit.where(GraphRelationshipORM.relationship_type.in_(chosen_types))
+
+    edge_queries = [explicit]
+    if not chosen_types or "belongs_to" in chosen_types:
+        incident_project_ids = ids_by_type.get("project", [])
+        incident_task_ids = ids_by_type.get("task", [])
+        if incident_project_ids or incident_task_ids:
+            # Join the project and scope both endpoints to the current user.
+            # The task FK alone does not prove project ownership.
+            task_key = literal("task:") + cast(TaskORM.id, String)
+            project_key = literal("project:") + cast(ProjectORM.id, String)
+            derived = select(
+                (literal("belongs_to:") + cast(TaskORM.id, String) + literal(":")
+                 + cast(ProjectORM.id, String)).label("edge_id"),
+                task_key.label("source"), project_key.label("target"),
+                literal("belongs_to").label("edge_type"),
+                literal(True, type_=Boolean()).label("directed"),
+            ).select_from(TaskORM).join(
+                ProjectORM,
+                and_(TaskORM.project_id == ProjectORM.id, ProjectORM.user_id == user_id),
+            ).where(TaskORM.user_id == user_id)
+            incidence = []
+            if incident_task_ids:
+                incidence.append(TaskORM.id.in_(incident_task_ids))
+            if incident_project_ids:
+                incidence.append(TaskORM.project_id.in_(incident_project_ids))
+            derived = derived.where(or_(*incidence))
+            edge_queries.append(derived)
+
+    combined = union_all(*edge_queries).subquery()
+    sort_columns = [combined.c.source, combined.c.target, combined.c.edge_type, combined.c.edge_id]
+    query = select(combined)
+    if position:
+        query = query.where(_after_edge_position(sort_columns, position))
+    query = query.order_by(*sort_columns).limit(limit + 1)
+    rows = (await session.execute(query)).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    edges = [{"id": row.edge_id, "source": row.source, "target": row.target,
+              "type": row.edge_type, "directed": bool(row.directed)} for row in rows]
+    next_cursor = None
+    if has_more and rows:
+        last = rows[-1]
+        next_cursor = _encode_edge_cursor(
+            fingerprint, [last.source, last.target, last.edge_type, last.edge_id]
+        )
+    return {"edges": edges, "has_more": has_more, "next_cursor": next_cursor, "limit": limit}
 
 
 def _endpoint_values(side: str, entity_type: str, entity_id: int) -> dict:
