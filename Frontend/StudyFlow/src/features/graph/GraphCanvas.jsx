@@ -1,6 +1,7 @@
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useGraphSimulation } from './useGraphSimulation'
 import { EDGE_STYLES, NODE_STYLES } from './graphStyles'
+import { drawCanvasGraph, hitTestCanvasNode } from './CanvasGraphRenderer'
 import {
   clampGraphZoom, GRAPH_VIEW_PADDING, INITIAL_GRAPH_VIEW, MAX_GRAPH_ZOOM,
 } from './graphView'
@@ -43,6 +44,58 @@ function NodeShape({ type, color }) {
   return <circle r={NODE_RADIUS} fill={color} />
 }
 
+const CanvasAccessibleNodeList = memo(function CanvasAccessibleNodeList({
+  nodes, selectedNodeId, activeNodeId, onSelectNode, onNavigateNode,
+  onKeyboardFocusChange, onKeyboardFocusNode,
+}) {
+  const listId = useId()
+  const activeIndex = nodes.findIndex((node) => node.id === activeNodeId)
+  const activeNode = activeIndex >= 0 ? nodes[activeIndex] : null
+  const optionId = `${listId}-active-option`
+  const nodeLabel = activeNode
+    ? `${NODE_STYLES[activeNode.type]?.label ?? 'Элемент'}: ${activeNode.title || 'Без названия'}`
+    : undefined
+
+  function moveActiveNode(event) {
+    if (!nodes.length) return
+    let nextIndex
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (activeIndex + 1 + nodes.length) % nodes.length
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (activeIndex - 1 + nodes.length) % nodes.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = nodes.length - 1
+    else if (event.key === 'Enter' && event.shiftKey) {
+      if (activeNode) {
+        event.preventDefault()
+        onNavigateNode(activeNode)
+      }
+      return
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      if (activeNode) {
+        event.preventDefault()
+        onSelectNode(activeNode)
+      }
+      return
+    } else return
+
+    event.preventDefault()
+    onKeyboardFocusNode(nodes[nextIndex].id)
+  }
+
+  return (
+    <div className="graph-canvas-accessible" role="listbox" tabIndex={0}
+      aria-label={`Узлы графа: ${nodes.length}`} aria-activedescendant={activeNode ? optionId : undefined}
+      onFocus={() => onKeyboardFocusChange(true)} onBlur={() => onKeyboardFocusChange(false)}
+      onKeyDown={moveActiveNode}>
+      {activeNode && <div id={optionId} role="option" data-node-index={activeIndex} data-active="true"
+        aria-label={nodeLabel} aria-posinset={activeIndex + 1} aria-setsize={nodes.length}
+        aria-selected={activeNode.id === selectedNodeId}
+        onClick={() => onSelectNode(activeNode)} onDoubleClick={() => onNavigateNode(activeNode)}>
+        {nodeLabel}
+      </div>}
+    </div>
+  )
+})
+
 function pointerPosition(event, svg, width, height) {
   const bounds = svg.getBoundingClientRect()
   const scaleX = bounds.width ? width / bounds.width : 1
@@ -52,10 +105,17 @@ function pointerPosition(event, svg, width, height) {
 
 const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
   const { nodes, edges, selectedNodeId, onSelectNode, onNavigateNode, onZoomChange } = props
+  const renderer = props.renderer ?? 'svg'
   const simulationNodes = props.simulationNodes ?? nodes
   const simulationEdges = props.simulationEdges ?? edges
   const containerRef = useRef(null)
   const svgRef = useRef(null)
+  const canvasRef = useRef(null)
+  const hoverCardRef = useRef(null)
+  const lastHoverIdRef = useRef(null)
+  const hoverPointerRef = useRef(null)
+  const drawFrameRef = useRef(0)
+  const canvasStateRef = useRef(null)
   const viewportRef = useRef(null)
   const gestureRef = useRef(null)
   const pendingCenterRef = useRef(null)
@@ -63,9 +123,45 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
   const transformRef = useRef({ ...INITIAL_GRAPH_VIEW })
   const nodeElementsRef = useRef(new Map())
   const edgeElementsRef = useRef(new Map())
+  const selectAccessibleNode = useCallback((node) => {
+    pendingCenterRef.current = null
+    onSelectNode(node)
+  }, [onSelectNode])
   const [size, setSize] = useState({ width: 960, height: 640 })
   const [hoveredNode, setHoveredNode] = useState(null)
+  const visibleHoveredNode = hoveredNode ? nodes.find((node) => node.id === hoveredNode.id) ?? null : null
+  const [keyboardFocusId, setKeyboardFocusId] = useState(selectedNodeId ?? nodes[0]?.id ?? null)
+  const [keyboardFocusWithin, setKeyboardFocusWithin] = useState(false)
+  const preferredKeyboardFocusId = keyboardFocusWithin ? keyboardFocusId : (selectedNodeId ?? keyboardFocusId)
+  const activeKeyboardFocusId = nodes.some((node) => node.id === preferredKeyboardFocusId)
+    ? preferredKeyboardFocusId : (nodes.some((node) => node.id === selectedNodeId) ? selectedNodeId : nodes[0]?.id ?? null)
+  const scheduleCanvasDraw = useCallback(() => {
+    if (canvasStateRef.current?.renderer !== 'canvas' || drawFrameRef.current) return
+    drawFrameRef.current = requestAnimationFrame(() => {
+      drawFrameRef.current = 0
+      const state = canvasStateRef.current
+      drawCanvasGraph(canvasRef.current, {
+        nodes: state.nodes, edges: state.edges, simulation: canvasStateRef.current.simulationRef.current,
+        transform: transformRef.current, width: state.size.width, height: state.size.height,
+        dpr: window.devicePixelRatio || 1, selectedNodeId: state.selectedNodeId,
+        hoveredNodeId: state.hoveredNodeId,
+      })
+    })
+  }, [])
   const renderSimulationFrame = useCallback((context) => {
+    if (canvasStateRef.current?.renderer === 'canvas') {
+      if (drawFrameRef.current) return
+      drawFrameRef.current = requestAnimationFrame(() => {
+        drawFrameRef.current = 0
+        const state = canvasStateRef.current
+        drawCanvasGraph(canvasRef.current, {
+          nodes: state.nodes, edges: state.edges, simulation: context, transform: transformRef.current,
+          width: state.size.width, height: state.size.height, dpr: window.devicePixelRatio || 1,
+          selectedNodeId: state.selectedNodeId, hoveredNodeId: state.hoveredNodeId,
+        })
+      })
+      return
+    }
     for (const [id, element] of nodeElementsRef.current) {
       const position = context.displayPositions.get(id) ?? context.nodesById.get(id)
       if (position) {
@@ -89,6 +185,9 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
   const { positionsById: positionById, simulationRef } = useGraphSimulation(
     simulationNodes, simulationEdges, size.width, size.height, 0, renderSimulationFrame,
   )
+  useEffect(() => {
+    canvasStateRef.current = { nodes, edges, renderer, selectedNodeId, hoveredNodeId: visibleHoveredNode?.id, size, transformRef, canvasRef, simulationRef }
+  }, [edges, nodes, renderer, selectedNodeId, size, simulationRef, visibleHoveredNode])
   const nodeRefCallbacks = useMemo(() => new Map(nodes.map((node) => [node.id, (element) => {
     if (!element) {
       nodeElementsRef.current.delete(node.id)
@@ -123,6 +222,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
       viewport.style.transition = animated ? 'transform 200ms ease-out' : 'none'
       viewport.setAttribute('transform', `translate(${resolved.x} ${resolved.y}) scale(${resolved.k})`)
     }
+    scheduleCanvasDraw()
     clearTimeout(transformAnimationRef.current)
     if (animated) {
       transformAnimationRef.current = setTimeout(() => {
@@ -130,7 +230,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
       }, 220)
     }
     onZoomChange?.(resolved.k)
-  }, [onZoomChange])
+  }, [onZoomChange, scheduleCanvasDraw])
 
   const setViewportElement = useCallback((element) => {
     viewportRef.current = element
@@ -140,7 +240,56 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
     }
   }, [])
 
-  useEffect(() => () => clearTimeout(transformAnimationRef.current), [])
+  useEffect(() => () => {
+    clearTimeout(transformAnimationRef.current)
+    cancelAnimationFrame(drawFrameRef.current)
+  }, [])
+
+  useEffect(() => {
+    scheduleCanvasDraw()
+    return () => {
+      if (drawFrameRef.current) cancelAnimationFrame(drawFrameRef.current)
+      drawFrameRef.current = 0
+    }
+  }, [edges, nodes, renderer, scheduleCanvasDraw, selectedNodeId, size, visibleHoveredNode])
+
+  useLayoutEffect(() => {
+    const card = hoverCardRef.current
+    const pointer = hoverPointerRef.current
+    if (!card || !pointer) return
+    const bounds = card.getBoundingClientRect()
+    const left = Math.max(8, Math.min(pointer.x + 12, window.innerWidth - bounds.width - 8))
+    const top = Math.max(8, Math.min(pointer.y + 12, window.innerHeight - bounds.height - 8))
+    card.style.left = `${left}px`
+    card.style.top = `${top}px`
+  }, [hoveredNode])
+
+  function updateTooltipPointer(event) {
+    hoverPointerRef.current = { x: event.clientX, y: event.clientY }
+    const card = hoverCardRef.current
+    if (!card) return
+    const bounds = card.getBoundingClientRect()
+    const left = Math.max(8, Math.min(event.clientX + 12, window.innerWidth - bounds.width - 8))
+    const top = Math.max(8, Math.min(event.clientY + 12, window.innerHeight - bounds.height - 8))
+    card.style.left = `${left}px`
+    card.style.top = `${top}px`
+  }
+
+  function updateHoveredNode(node, event) {
+    updateTooltipPointer(event)
+    if (lastHoverIdRef.current === (node?.id ?? null)) return
+    lastHoverIdRef.current = node?.id ?? null
+    setHoveredNode(node)
+    scheduleCanvasDraw()
+  }
+
+  function clearHoveredNode() {
+    if (lastHoverIdRef.current === null) return
+    lastHoverIdRef.current = null
+    hoverPointerRef.current = null
+    setHoveredNode(null)
+    scheduleCanvasDraw()
+  }
 
   useEffect(() => {
     onZoomChange?.(transformRef.current.k)
@@ -234,10 +383,16 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
   }, [])
 
   function startPan(event) {
+    if (gestureRef.current?.kind === 'drag') return
     if (event.target !== svgRef.current && event.target.dataset?.canvasBackground !== 'true') return
     const point = pointerPosition(event, svgRef.current, size.width, size.height)
     gestureRef.current = { kind: 'pan', startX: point.x, startY: point.y, transform: transformRef.current }
     svgRef.current.setPointerCapture?.(event.pointerId)
+  }
+
+  function canvasHit(event) {
+    const point = pointerPosition(event, svgRef.current, size.width, size.height)
+    return hitTestCanvasNode(point, nodes, simulationRef.current, transformRef.current, size)
   }
 
   function startDrag(event, node) {
@@ -272,7 +427,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
     }
   }
 
-  function endPointer() {
+  function endPointer(event) {
     const gesture = gestureRef.current
     if (gesture?.kind === 'drag') {
       const simulationNode = simulationRef.current?.nodesById.get(gesture.nodeId)
@@ -282,6 +437,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
       }
     }
     gestureRef.current = null
+    if (renderer === 'canvas' && event?.clientX != null) updateHoveredNode(canvasHit(event), event)
   }
 
   function zoomAt(event) {
@@ -297,6 +453,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
 
   return (
     <div className="graph-canvas" ref={containerRef} data-testid="graph-canvas">
+      <canvas ref={canvasRef} className="graph-canvas-layer" aria-hidden="true" data-testid="graph-canvas-renderer" />
       <svg
         ref={svgRef}
         className="graph-canvas-svg"
@@ -304,14 +461,33 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
         role="group"
         aria-label="Интерактивный граф знаний"
         onPointerDown={startPan}
+        onPointerDownCapture={(event) => {
+          if (renderer !== 'canvas') return
+          const found = canvasHit(event)
+          if (found) startDrag(event, found)
+        }}
         onPointerMove={movePointer}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
+        onPointerMoveCapture={(event) => {
+          if (renderer !== 'canvas' || gestureRef.current) return
+          updateHoveredNode(canvasHit(event), event)
+        }}
+        onPointerLeave={clearHoveredNode}
         onWheel={zoomAt}
         onClick={(event) => {
           if (event.target === svgRef.current || event.target.dataset?.canvasBackground === 'true') {
             pendingCenterRef.current = null
             onSelectNode(null)
+          }
+        }}
+        onClickCapture={(event) => {
+          if (renderer !== 'canvas') return
+          const found = canvasHit(event)
+          if (found) {
+            event.stopPropagation()
+            pendingCenterRef.current = null
+            onSelectNode(found)
           }
         }}
       >
@@ -321,9 +497,9 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
           </marker>
         </defs>
         <rect width={size.width} height={size.height} fill="transparent" data-canvas-background="true" />
-        <g ref={setViewportElement} className="graph-viewport" data-testid="graph-viewport">
+        <g ref={setViewportElement} className={`graph-viewport${renderer === 'canvas' ? ' is-canvas-mode' : ''}`} data-testid="graph-viewport">
           <g className="graph-edges">
-            {edges.map((edge) => {
+            {renderer === 'svg' && edges.map((edge) => {
               const source = positionById.get(edge.source)
               const target = positionById.get(edge.target)
               if (!source || !target) return null
@@ -338,7 +514,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
             })}
           </g>
           <g className="graph-nodes">
-            {nodes.map((node) => {
+            {renderer === 'svg' && nodes.map((node) => {
               const position = positionById.get(node.id)
               if (!position) return null
               const style = NODE_STYLES[node.type] ?? NODE_STYLES.note
@@ -361,10 +537,9 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
                     if (event.key === 'Enter' && event.shiftKey) onNavigateNode(node)
                   }}
                   onPointerEnter={(event) => {
-                    const bounds = svgRef.current.getBoundingClientRect()
-                    setHoveredNode({ node, x: event.clientX - bounds.left, y: event.clientY - bounds.top })
+                    updateHoveredNode(node, event)
                   }}
-                  onPointerLeave={() => setHoveredNode(null)}
+                  onPointerLeave={clearHoveredNode}
                 >
                   <circle className="graph-node-halo" r="25" fill={style.color} />
                   <NodeShape type={node.type} color={style.color} />
@@ -376,12 +551,15 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
           </g>
         </g>
       </svg>
-      {hoveredNode && (
-        <div className="graph-hover-card" style={{ left: hoveredNode.x + 12, top: hoveredNode.y + 12 }} role="tooltip">
-          <strong>{hoveredNode.node.title}</strong>
-          <span>{NODE_STYLES[hoveredNode.node.type]?.label ?? 'Элемент'}</span>
+      {visibleHoveredNode && (
+        <div ref={hoverCardRef} className="graph-hover-card" role="tooltip">
+          <strong>{visibleHoveredNode.title || 'Без названия'}</strong>
+          <span>{NODE_STYLES[visibleHoveredNode.type]?.label ?? 'Элемент'}</span>
         </div>
       )}
+      {renderer === 'canvas' && <CanvasAccessibleNodeList nodes={nodes} selectedNodeId={selectedNodeId}
+        activeNodeId={activeKeyboardFocusId} onSelectNode={selectAccessibleNode} onNavigateNode={onNavigateNode}
+        onKeyboardFocusChange={setKeyboardFocusWithin} onKeyboardFocusNode={setKeyboardFocusId} />}
       <div className="graph-legend" aria-label="Легенда графа">
         {Object.entries(NODE_STYLES).map(([type, style]) => (
           <span key={type}><i style={{ backgroundColor: style.color }} />{style.label}</span>

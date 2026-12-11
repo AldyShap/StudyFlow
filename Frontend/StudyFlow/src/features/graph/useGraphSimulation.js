@@ -8,8 +8,8 @@ import {
 } from 'd3-force'
 
 function renderInterval(nodeCount) {
-  if (nodeCount > 600) return 100
-  if (nodeCount > 300) return 60
+  if (nodeCount > 600) return 50
+  if (nodeCount > 300) return 36
   return 36
 }
 
@@ -35,6 +35,8 @@ function profileForce(name, force) {
   if (typeof window === 'undefined' || !window.__GRAPH_FORCE_PROFILING__) return force
   const profiled = (alpha) => {
     const started = performance.now()
+    const tickMetrics = window.__GRAPH_TICK_METRICS__
+    if (tickMetrics && tickMetrics.activeStartedAt == null) tickMetrics.activeStartedAt = started
     force(alpha)
     const timings = window.__GRAPH_FORCE_TIMINGS__
     if (timings) (timings[name] ??= []).push(performance.now() - started)
@@ -93,6 +95,11 @@ export function useGraphSimulation(nodes, edges, width, height, resetKey = 0, on
     const tickIntervalMs = renderInterval(simulationNodes.length)
     simulation.on('tick.graph', () => {
       const now = performance.now()
+      const tickMetrics = typeof window === 'undefined' ? null : window.__GRAPH_TICK_METRICS__
+      if (tickMetrics && tickMetrics.activeStartedAt != null) {
+        tickMetrics.durationsMs.push(now - tickMetrics.activeStartedAt)
+        tickMetrics.activeStartedAt = null
+      }
       if (now - lastUpdate < tickIntervalMs) return
       lastUpdate = now
       cancelAnimationFrame(animationFrame)

@@ -41,6 +41,20 @@ function LocationProbe() {
   return <output data-testid="current-location">{location.pathname}{location.search}</output>
 }
 
+function SvgGraphPage() {
+  return <NotesGraphPage initialRenderer="svg" />
+}
+
+function mockCanvasContext() {
+  const context = Object.fromEntries([
+    'setTransform', 'clearRect', 'save', 'restore', 'translate', 'scale', 'beginPath', 'moveTo', 'lineTo',
+    'closePath', 'arc', 'stroke', 'fill', 'setLineDash', 'strokeText', 'fillText', 'roundRect',
+  ].map((method) => [method, vi.fn()]))
+  context.measureText = vi.fn((text) => ({ width: text.length * 6 }))
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context)
+  return context
+}
+
 const filterFixtureNodes = [
   { ...node, id: 'note:101', type: 'note', title: 'Filter note' },
   { ...node, id: 'task:102', type: 'task', title: 'Filter task' },
@@ -88,7 +102,7 @@ function renderFilteredGraph() {
   })
   return render(
     <MemoryRouter initialEntries={['/notes/graph']}>
-      <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
     </MemoryRouter>,
   )
 }
@@ -101,7 +115,7 @@ function renderRelationshipGraph() {
   getGraphEdgesPage.mockResolvedValue({ edges: relationshipFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
   return render(
     <MemoryRouter initialEntries={['/notes/graph']}>
-      <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
     </MemoryRouter>,
   )
 }
@@ -118,6 +132,22 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe('Knowledge Graph frontend', () => {
+  it('defaults to Canvas and keeps SVG available as a fallback', async () => {
+    mockCanvasContext()
+    getGraphPage.mockResolvedValueOnce(loadedPage)
+    render(
+      <MemoryRouter initialEntries={['/notes/graph']}>
+        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('button', { name: 'Renderer: Canvas' })).toBeTruthy()
+    expect(await screen.findByRole('listbox', { name: 'Узлы графа: 1' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Renderer: Canvas' }))
+    expect(await screen.findByRole('button', { name: 'Renderer: SVG' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Задача: Прочитать главу' })).toBeTruthy()
+  })
+
   it('searches loaded node titles case-insensitively across supported types without duplicate IDs', () => {
     const repeatedNode = { ...filterFixtureNodes[0], title: 'filter Note' }
     const results = searchGraphNodes(
@@ -180,7 +210,7 @@ describe('Knowledge Graph frontend', () => {
     }))
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     fireEvent.change(await screen.findByRole('searchbox', { name: 'Поиск узлов по названию' }), { target: { value: 'Filter' } })
@@ -222,7 +252,7 @@ describe('Knowledge Graph frontend', () => {
     getGraphEdgesPage.mockResolvedValue({ edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     fireEvent.change(await screen.findByRole('searchbox', { name: 'Поиск узлов по названию' }), { target: { value: 'Filter' } })
@@ -300,7 +330,7 @@ describe('Knowledge Graph frontend', () => {
   it('updates the zoom indicator for Fit to Screen, Center View, and Reset View', async () => {
     getGraphPage.mockResolvedValueOnce(loadedPage)
     render(<MemoryRouter initialEntries={['/notes/graph']}>
-      <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
     </MemoryRouter>)
     await screen.findByRole('button', { name: 'Задача: Прочитать главу' })
     await waitFor(() => expect(readNodePosition('task:11')).not.toBeNull())
@@ -409,7 +439,7 @@ describe('Knowledge Graph frontend', () => {
       .mockResolvedValueOnce({ ...loadedPage, nodes: filterFixtureNodes.slice(2), totalNodes: 4, hasMore: false, limit: 2, offset: 2 })
     getGraphEdgesPage.mockResolvedValue({ edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
     render(<MemoryRouter initialEntries={['/notes/graph']}>
-      <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+      <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
     </MemoryRouter>)
     await screen.findByRole('button', { name: 'Заметка: Filter note' })
     fireEvent.click(screen.getByRole('button', { name: 'Увеличить масштаб' }))
@@ -445,7 +475,7 @@ describe('Knowledge Graph frontend', () => {
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
         <Routes>
-          <Route path="/notes/graph" element={<NotesGraphPage />} />
+          <Route path="/notes/graph" element={<SvgGraphPage />} />
           <Route path="/tasks" element={<h1>Экран задачи</h1>} />
           <Route path="/notes" element={<h1>Заметки</h1>} />
         </Routes>
@@ -463,7 +493,7 @@ describe('Knowledge Graph frontend', () => {
     getGraphPage.mockRejectedValueOnce(new Error('API временно недоступен')).mockResolvedValueOnce(loadedPage)
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     expect((await screen.findByRole('alert')).textContent).toContain('API временно недоступен')
@@ -478,7 +508,7 @@ describe('Knowledge Graph frontend', () => {
       .mockResolvedValueOnce({ ...loadedPage, offset: 250, hasMore: false })
     const { unmount } = render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     await screen.findByRole('button', { name: 'Следующая страница' })
@@ -552,7 +582,7 @@ describe('Knowledge Graph frontend', () => {
       const { unmount } = render(
         <MemoryRouter initialEntries={['/notes/graph']}>
           <Routes>
-            <Route path="/notes/graph" element={<NotesGraphPage />} />
+            <Route path="/notes/graph" element={<SvgGraphPage />} />
             <Route path="/notes" element={<h1>Notes destination</h1>} />
             <Route path="/projects/:projectId" element={<h1>Project destination</h1>} />
             <Route path="/tasks" element={<h1>Task destination</h1>} />
@@ -577,7 +607,7 @@ describe('Knowledge Graph frontend', () => {
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
         <Routes>
-          <Route path="/notes/graph" element={<NotesGraphPage />} />
+          <Route path="/notes/graph" element={<SvgGraphPage />} />
           <Route path="/notes" element={<NotesPage />} />
         </Routes>
       </MemoryRouter>,
@@ -668,7 +698,7 @@ describe('Knowledge Graph frontend', () => {
 
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     expect(await screen.findByRole('button', { name: 'Заметка: Canvas source' })).toBeTruthy()
@@ -704,13 +734,39 @@ describe('Knowledge Graph frontend', () => {
     expect(result.current.canonicalGraph.edges.size).toBe(1)
   })
 
+  it('aborts an in-flight stale node page when navigating back', async () => {
+    const firstNode = { ...node, id: 'note:35', type: 'note', title: 'Current page' }
+    let staleRequestSignal
+    getGraphPage.mockResolvedValueOnce({ ...loadedPage, nodes: [firstNode], totalNodes: 2, hasMore: true, offset: 0 })
+      .mockImplementationOnce(({ signal }) => {
+        staleRequestSignal = signal
+        return new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('Request aborted')), { once: true })
+        })
+      })
+    getGraphEdgesPage.mockResolvedValue({ edges: [], hasMore: false, nextCursor: null, limit: 500 })
+
+    const { result } = renderHook(() => useGraphData())
+    await waitFor(() => expect(result.current.currentPageState?.edgeStatus).toBe('ready'))
+
+    act(() => result.current.loadNext())
+    await waitFor(() => expect(result.current.offset).toBe(1))
+    await waitFor(() => expect(staleRequestSignal).toBeInstanceOf(AbortSignal))
+    expect(staleRequestSignal.aborted).toBe(false)
+
+    act(() => result.current.loadPrevious())
+    await waitFor(() => expect(result.current.offset).toBe(0))
+    expect(staleRequestSignal.aborted).toBe(true)
+    expect(result.current.canonicalGraph.nodes.has(firstNode.id)).toBe(true)
+  })
+
   it('preserves the loaded graph when the next node page fails', async () => {
     const firstNode = { ...node, id: 'note:41', type: 'note', title: 'Still available' }
     getGraphPage.mockResolvedValueOnce({ ...loadedPage, nodes: [firstNode], totalNodes: 2, hasMore: true, offset: 0 })
       .mockRejectedValueOnce(new Error('Next page failed'))
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     expect(await screen.findByRole('button', { name: 'Заметка: Still available' })).toBeTruthy()
@@ -899,7 +955,7 @@ describe('Knowledge Graph frontend', () => {
     getGraphNodeDetails.mockResolvedValue({ node: selected, related_nodes: [], edges: [] })
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Заметка: Filter note' }))
@@ -998,7 +1054,7 @@ describe('Knowledge Graph frontend', () => {
     getGraphNodeDetails.mockResolvedValue({ node: selectedNote, related_nodes: [], edges: [] })
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Заметка: Filter note' }))
@@ -1029,7 +1085,7 @@ describe('Knowledge Graph frontend', () => {
       .mockResolvedValueOnce({ edges: filterFixtureEdges, hasMore: false, nextCursor: null, limit: 500 })
     render(
       <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes><Route path="/notes/graph" element={<NotesGraphPage />} /></Routes>
+        <Routes><Route path="/notes/graph" element={<SvgGraphPage />} /></Routes>
       </MemoryRouter>,
     )
     await screen.findByRole('button', { name: 'Задача: Filter task' })

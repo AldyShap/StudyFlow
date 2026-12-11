@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import GraphCanvas from '../features/graph/GraphCanvas'
 import { EDGE_STYLES, NODE_STYLES } from '../features/graph/graphStyles'
-import { deriveVisibleGraph } from '../features/graph/graphFilters'
+import { filterGraphEdges, filterGraphNodes } from '../features/graph/graphFilters'
 import { searchGraphNodes } from '../features/graph/graphSearch'
 import { GRAPH_ZOOM_STEP, INITIAL_GRAPH_VIEW } from '../features/graph/graphView'
 import GraphInspector from '../features/graph/GraphInspector'
@@ -16,7 +16,7 @@ const DEFAULT_NODE_FILTERS = { note: true, task: true, project: true, goal: true
 const RELATIONSHIP_FILTER_ORDER = Object.keys(EDGE_STYLES)
 const DEFAULT_RELATIONSHIP_FILTERS = Object.fromEntries(RELATIONSHIP_FILTER_ORDER.map((type) => [type, true]))
 
-export default function NotesGraphPage() {
+export default function NotesGraphPage({ initialRenderer = 'canvas' } = {}) {
   const navigate = useNavigate()
   const canvasRef = useRef(null)
   const [selectedNodeId, setSelectedNodeId] = useState(null)
@@ -25,6 +25,7 @@ export default function NotesGraphPage() {
   const [enabledRelationshipTypes, setEnabledRelationshipTypes] = useState(() => ({ ...DEFAULT_RELATIONSHIP_FILTERS }))
   const [searchQuery, setSearchQuery] = useState('')
   const [zoomScale, setZoomScale] = useState(INITIAL_GRAPH_VIEW.k)
+  const [renderer, setRenderer] = useState(initialRenderer)
   const {
     canonicalGraph, page, currentPageState, nodes, renderEdges, totalNodes, offset,
     loadState, loadError, retry, loadNext, loadPrevious,
@@ -37,10 +38,10 @@ export default function NotesGraphPage() {
     () => new Set(RELATIONSHIP_FILTER_ORDER.filter((type) => enabledRelationshipTypes[type])),
     [enabledRelationshipTypes],
   )
-  const visibleGraph = useMemo(
-    () => deriveVisibleGraph(nodes, renderEdges, enabledTypeSet, enabledRelationshipTypeSet),
-    [nodes, renderEdges, enabledTypeSet, enabledRelationshipTypeSet],
-  )
+  const visibleNodes = useMemo(() => filterGraphNodes(nodes, enabledTypeSet), [nodes, enabledTypeSet])
+  const visibleEdges = useMemo(() => filterGraphEdges(renderEdges, visibleNodes, enabledRelationshipTypeSet),
+    [renderEdges, visibleNodes, enabledRelationshipTypeSet])
+  const visibleGraph = useMemo(() => ({ nodes: visibleNodes, edges: visibleEdges }), [visibleNodes, visibleEdges])
   const searchResults = useMemo(
     () => searchGraphNodes(nodes, searchQuery, enabledTypeSet),
     [nodes, searchQuery, enabledTypeSet],
@@ -134,6 +135,10 @@ export default function NotesGraphPage() {
           <span className="graph-toolbar-range">Загружено {nodes.length} из {totalNodes}</span>
         </div>
         <div className="graph-toolbar-actions">
+          <button className="graph-toolbar-button" type="button" aria-pressed={renderer === 'canvas'}
+            onClick={() => setRenderer((current) => current === 'svg' ? 'canvas' : 'svg')}>
+            Renderer: {renderer === 'svg' ? 'SVG' : 'Canvas'}
+          </button>
           <button className="graph-icon-button" type="button" aria-label="Уменьшить масштаб" title="Уменьшить масштаб"
             onClick={() => canvasRef.current?.zoomBy(1 / GRAPH_ZOOM_STEP)}>−</button>
           <button className="graph-icon-button" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб"
@@ -299,6 +304,7 @@ export default function NotesGraphPage() {
         <div className="graph-canvas-panel">
           <GraphCanvas ref={canvasRef} nodes={visibleGraph.nodes} edges={visibleGraph.edges}
             simulationNodes={nodes} simulationEdges={renderEdges} selectedNodeId={canvasSelectionId}
+            renderer={renderer}
             onZoomChange={setZoomScale}
             onSelectNode={selectNode} onNavigateNode={openNode} />
           {!visibleGraph.nodes.length && <p className="graph-filter-empty" role="status">
