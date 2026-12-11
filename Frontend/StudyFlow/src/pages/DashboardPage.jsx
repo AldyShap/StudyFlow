@@ -95,15 +95,15 @@ export default function DashboardPage() {
       {loadState === 'loading' && <div className="dashboard-loading" role="status" aria-label="Загружаем обзор"><span /><span /><span /><span /></div>}
       {loadState === 'error' && <div className="dashboard-error" role="alert"><div><h2>Не удалось загрузить обзор</h2><p>{loadError}</p></div><button className="secondary-button" type="button" onClick={reload}>Попробовать снова</button></div>}
       {loadState === 'ready' && data && <>
-        <div className="dashboard-top-grid">
-          <OverviewStats overview={data.overview} />
+        <OverviewStats overview={data.overview} />
+        <div className="dashboard-focus-grid">
           <WeeklyProgress items={data.weekly_progress} today={data.local_today} />
-          <MonthlyProgress summary={data.monthly_goals} monthPeriod={monthPeriod || data.monthly_goals.month_period} onMonthChange={setMonthPeriod} />
+          <aside className="dashboard-goal-rail">
+            <MonthlyProgress summary={data.monthly_goals} monthPeriod={monthPeriod || data.monthly_goals.month_period} onMonthChange={setMonthPeriod} />
+            <MonthlyGoalsWidget items={data.monthly_goals.items} />
+          </aside>
         </div>
-        <div className="dashboard-middle-grid">
-          <MonthlyGoalsWidget items={data.monthly_goals.items} />
-          <TasksInProgress items={data.tasks_in_progress} totalCount={data.overview.in_progress_tasks} onComplete={completeTask} onEdit={openTaskEdit} pendingId={pendingTaskId} />
-        </div>
+        <TasksInProgress items={data.tasks_in_progress} totalCount={data.overview.in_progress_tasks} onComplete={completeTask} onEdit={openTaskEdit} pendingId={pendingTaskId} />
         <RecentProjects items={data.recent_projects} />
       </>}
     </section>

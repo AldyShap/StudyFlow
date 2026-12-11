@@ -23,16 +23,11 @@ export function DashboardHeader({ name, timezone, createMenuOpen, setCreateMenuO
 export function OverviewStats({ overview }) {
   const completionRate = Math.min(100, Math.max(0, overview.task_completion_rate || 0))
   return (
-    <section className="dashboard-card dashboard-overview" aria-labelledby="overview-title">
-      <div className="dashboard-card-heading"><h2 id="overview-title">Общая информация</h2><span className="dashboard-card-icon" aria-hidden="true">⌁</span></div>
-      <div className="dashboard-overview-total"><strong>{overview.total_tasks}</strong><span>задач всего</span><i aria-hidden="true" /><strong>{overview.completed_tasks}</strong><span>выполнено</span></div>
-      <div className="dashboard-progress-caption"><span>Выполнение задач</span><strong>{completionRate}%</strong></div>
-      <div className="dashboard-linear-track" role="progressbar" aria-label="Выполнение задач" aria-valuemin="0" aria-valuemax="100" aria-valuenow={completionRate}><span style={{ width: `${completionRate}%` }} /></div>
-      <div className="dashboard-overview-tiles">
-        <div className="dashboard-mini-tile tile-violet"><span>В работе</span><strong>{overview.in_progress_tasks}</strong><small>задач</small></div>
-        <div className="dashboard-mini-tile tile-pink"><span>Активные</span><strong>{overview.active_projects}</strong><small>проектов</small></div>
-        <div className="dashboard-mini-tile tile-yellow"><span>Завершены</span><strong>{overview.completed_projects}</strong><small>проекта</small></div>
-      </div>
+    <section className="dashboard-kpi-grid" aria-label="Ключевые показатели">
+      <article className="dashboard-kpi dashboard-kpi-total"><span>Всего задач</span><strong>{overview.total_tasks}</strong><small>в вашем пространстве</small><i aria-hidden="true">▤</i></article>
+      <article className="dashboard-kpi dashboard-kpi-done"><span>Выполнено</span><strong>{overview.completed_tasks}</strong><small>{completionRate}% от всех задач</small><i aria-hidden="true">✓</i></article>
+      <article className="dashboard-kpi dashboard-kpi-active"><span>В работе</span><strong>{overview.in_progress_tasks}</strong><small>задач ждут следующего шага</small><i aria-hidden="true">◷</i></article>
+      <article className="dashboard-kpi dashboard-kpi-projects"><span>Активные проекты</span><strong>{overview.active_projects}</strong><small>{overview.completed_projects} завершено</small><i aria-hidden="true">◇</i></article>
     </section>
   )
 }

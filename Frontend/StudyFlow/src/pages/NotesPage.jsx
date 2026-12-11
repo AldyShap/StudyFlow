@@ -137,15 +137,10 @@ export default function NotesPage() {
       {actionMessage && <p className="notes-feedback" role="status">{actionMessage}</p>}
       {loadState === 'ready' && !notes.length && !editing && <div className="notes-page-state"><h2>Заметок пока нет</h2><p>Создайте первую заметку, чтобы сохранить свои знания.</p><button className="primary-button" type="button" onClick={startCreate}>Создать заметку</button></div>}
       {loadState === 'ready' && (notes.length > 0 || editing) && (
-        <div className="notes-page-layout">
-          <aside className="notes-sidebar">
-            <label className="notes-search"><span className="visually-hidden">Поиск заметок</span><input type="search" placeholder="Поиск по заметкам…" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-            <nav className="notes-list" aria-label="Список заметок">
-              {visibleNotes.map((note) => <button key={note.id} className={`notes-list-item${String(note.id) === selectedId ? ' is-active' : ''}`} type="button" onClick={() => { if (editing && isDirty && !window.confirm('Отбросить несохранённые изменения?')) return; setEditing(false); selectNote(note.id) }}><strong>{note.title || 'Без названия'}</strong><span>{note.content?.trim() || 'Пустая заметка'}</span><small>{formatDate(note.updated_at ?? note.created_at)}</small></button>)}
-              {!visibleNotes.length && <p className="notes-list-empty">{query ? 'Ничего не найдено.' : 'Список заметок пуст.'}</p>}
-            </nav>
-          </aside>
-          <article className="notes-preview">
+        <div className={`notes-page-layout${selectedNote || editing ? ' has-selection' : ''}`}>
+          <label className="notes-search"><span className="visually-hidden">Поиск заметок</span><input type="search" placeholder="Поиск по заметкам…" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+          {selectedNote || editing ? <article className="notes-preview">
+            <button className="notes-back-button" type="button" onClick={() => { if (editing && isDirty && !window.confirm('Отбросить несохранённые изменения?')) return; setEditing(false); selectNote(null) }}>← Все заметки</button>
             {editing ? <form className="notes-editor" onSubmit={save}>
               <div className="notes-preview-heading"><div><p className="eyebrow">{selectedNote ? 'Редактирование' : 'Новая заметка'}</p><h2>{selectedNote ? 'Изменить заметку' : 'Создать заметку'}</h2></div><button type="button" className="secondary-button" onClick={closeEditor} disabled={saving}>Отмена</button></div>
               <label className="notes-field">Заголовок<input autoFocus required maxLength={255} value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} /></label>
@@ -157,7 +152,12 @@ export default function NotesPage() {
               <p className="notes-preview-content">{selectedNote.content || 'В этой заметке пока нет содержимого.'}</p>
               <small>Создано: {formatDate(selectedNote.created_at)}{selectedNote.updated_at && ` · Обновлено: ${formatDate(selectedNote.updated_at)}`}</small>
             </> : <div className="notes-preview-empty"><h2>Выберите заметку</h2><p>Содержимое заметки появится здесь.</p></div>}
-          </article>
+          </article> : <div className="notes-card-grid" aria-label="Список заметок">
+            {visibleNotes.map((note, index) => <button key={note.id} className={`notes-card note-tone-${index % 4}`} type="button" onClick={() => { if (editing && isDirty && !window.confirm('Отбросить несохранённые изменения?')) return; setEditing(false); selectNote(note.id) }}>
+              <span className="notes-card-kicker">Заметка</span><strong>{note.title || 'Без названия'}</strong><span className="notes-card-copy">{note.content?.trim() || 'Пустая заметка'}</span><small>{formatDate(note.updated_at ?? note.created_at)}</small>
+            </button>)}
+            {!visibleNotes.length && <div className="notes-page-state notes-filter-empty"><h2>Ничего не найдено</h2><p>Попробуйте изменить запрос поиска.</p></div>}
+          </div>}
         </div>
       )}
     </section>

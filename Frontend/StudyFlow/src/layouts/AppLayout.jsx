@@ -1,38 +1,47 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../features/auth/useAuth'
 import NotificationBell from '../features/notifications/NotificationBell'
 
 const navigation = [
-  ['/', 'Обзор'],
-  ['/calendar', 'Календарь'],
-  ['/tasks', 'Задачи'],
-  ['/projects', 'Проекты'],
-  ['/goals', 'Цели месяца'],
-  ['/analytics', 'Аналитика'],
-  ['/notes', 'Заметки'],
-  ['/settings', 'Настройки'],
+  { group: 'Рабочее пространство', items: [
+    ['/', 'Обзор', '⌂'], ['/tasks', 'Задачи', '✓'], ['/projects', 'Проекты', '▤'], ['/calendar', 'Календарь', '▦'],
+  ] },
+  { group: 'Планирование', items: [
+    ['/goals', 'Цели месяца', '◎'], ['/notes', 'Заметки', '▧'],
+  ] },
+  { group: 'Инсайты', items: [
+    ['/analytics', 'Аналитика', '▥'],
+  ] },
+  { group: 'Приложение', items: [
+    ['/settings', 'Настройки', '⚙'],
+  ] },
 ]
+
+const routeTitles = {
+  '/': 'Обзор', '/calendar': 'Календарь', '/tasks': 'Задачи', '/projects': 'Проекты',
+  '/goals': 'Цели месяца', '/analytics': 'Аналитика', '/notes': 'Заметки', '/notes/graph': 'Граф знаний',
+  '/settings': 'Настройки', '/notifications': 'Уведомления',
+}
 
 export default function AppLayout() {
   const { user, logout } = useAuth()
+  const location = useLocation()
+  const pageTitle = routeTitles[location.pathname] ?? (location.pathname.startsWith('/projects/') ? 'Проект' : 'StudyFlow')
 
   return (
     <div className="app-shell">
       <aside className="sidebar" aria-label="Основная навигация">
-        <div className="notification-bell-layout">
-          <NavLink className="brand" to="/">StudyFlow</NavLink>
-          <NotificationBell />
-        </div>
+        <NavLink className="brand" to="/">StudyFlow<span className="brand-caption">Личное пространство</span></NavLink>
         <nav className="nav-list">
-          {navigation.map(([to, label]) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === '/'}
-              className={({ isActive }) => `nav-link${isActive ? ' is-active' : ''}`}
-            >
-              {label}
-            </NavLink>
+          {navigation.map(({ group, items }) => (
+            <div className="nav-group" key={group}>
+              <p className="nav-group-label">{group}</p>
+              {items.map(([to, label, icon]) => (
+                <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-link${isActive ? ' is-active' : ''}`}>
+                  <span className="nav-icon" aria-hidden="true">{icon}</span><span>{label}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-account">
@@ -41,6 +50,10 @@ export default function AppLayout() {
         </div>
       </aside>
       <main className="main-content">
+        <div className="app-topbar">
+          <div className="topbar-breadcrumb"><span>StudyFlow</span><i>/</i><strong>{pageTitle}</strong></div>
+          <div className="topbar-actions"><NotificationBell /><span className="topbar-user">{user?.username}</span><span className="topbar-avatar" aria-hidden="true">{user?.username?.trim()?.slice(0, 1)?.toLocaleUpperCase() || 'S'}</span></div>
+        </div>
         <Outlet />
       </main>
     </div>

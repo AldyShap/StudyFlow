@@ -68,15 +68,6 @@ export default function AnalyticsDashboard({ data, filters, setFilters }) {
         <label>По <input type="date" value={filters.end} max={data.local_today} onChange={(event) => setFilters({ ...filters, end: event.target.value })} /></label>
       </div>
     </header>
-    <section className="analytics-current-state" aria-label="Текущее состояние задач">
-      <h2>Состояние задач сейчас</h2>
-      <div className="analytics-status-grid">
-        <StatCard label="Всего" value={numberFormat.format(current.total_tasks)} />
-        <StatCard label="Выполнено" value={numberFormat.format(current.completed_tasks)} />
-        <StatCard label="В работе" value={numberFormat.format(current.pending_tasks)} />
-        <StatCard label="Просрочено" value={numberFormat.format(current.overdue_tasks)} />
-      </div>
-    </section>
     <section className="analytics-stat-grid" aria-label="Обзор активности">
       <StatCard label="Завершено задач" value={numberFormat.format(overview.completed_tasks)} hint={`событий за ${data.range.days} дн.`} />
       <StatCard label="В среднем за день" value={overview.daily_average} />
@@ -84,9 +75,15 @@ export default function AnalyticsDashboard({ data, filters, setFilters }) {
       <StatCard label="Постоянство" value={`${overview.consistency_rate}%`} hint={`${overview.active_days} активных дней`} />
       <StatCard label="Доля выполненных" value={`${overview.completion_rate}%`} hint={`${current.completed_tasks} из ${current.total_tasks} текущих задач`} />
     </section>
-    <section className="analytics-panel"><div className="analytics-section-title"><div><h2>Календарь активности</h2><p>Каждая ячейка — день с завершёнными задачами</p></div><span>{data.range.start} — {data.range.end}</span></div><ActivityHeatmap activity={activity} /></section>
-    <section className="analytics-panel"><div className="analytics-section-title"><div><h2>Завершение задач</h2><p>Сравнение с предыдущим периодом той же длины</p></div></div><CompletionChart items={data.completions} previousTotal={overview.previous_completed_tasks} days={data.range.days} /></section>
+    <section className="analytics-panel analytics-completion-panel"><div className="analytics-section-title"><div><p className="eyebrow">Тренд за период</p><h2>Завершение задач</h2><p>Сравнение с предыдущим периодом той же длины</p></div><span>{data.range.start} — {data.range.end}</span></div><CompletionChart items={data.completions} previousTotal={overview.previous_completed_tasks} days={data.range.days} /></section>
     <div className="analytics-two-columns">
+      <section className="analytics-panel"><div className="analytics-section-title"><div><h2>Календарь активности</h2><p>Каждая ячейка — день с завершёнными задачами</p></div></div><ActivityHeatmap activity={activity} /></section>
+      <section className="analytics-panel analytics-current-state" aria-label="Текущее состояние задач"><div className="analytics-section-title"><div><h2>Состояние задач сейчас</h2><p>Срез по всем задачам</p></div></div><div className="analytics-status-grid">
+        <StatCard label="Всего" value={numberFormat.format(current.total_tasks)} />
+        <StatCard label="Выполнено" value={numberFormat.format(current.completed_tasks)} />
+        <StatCard label="В работе" value={numberFormat.format(current.pending_tasks)} />
+        <StatCard label="Просрочено" value={numberFormat.format(current.overdue_tasks)} />
+      </div></section>
       <section className="analytics-panel"><div className="analytics-section-title"><div><h2>Сроки задач</h2><p>Просроченные — текущие незавершённые задачи</p></div></div><MetricRows total={distribution.completed_on_time + distribution.completed_late + distribution.currently_overdue} items={[
         ['Завершены в срок', distribution.completed_on_time, 'var(--color-accent-hover)'], ['Завершены позже срока', distribution.completed_late, 'var(--color-pink)'], ['Сейчас просрочены', distribution.currently_overdue, '#f6ca4b'], ['Без срока', distribution.without_deadline, '#63636f'],
       ]} /></section>

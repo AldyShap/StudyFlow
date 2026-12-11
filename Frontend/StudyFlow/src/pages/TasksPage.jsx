@@ -55,6 +55,8 @@ export default function TasksPage() {
     if (filter === 'active') return task.status !== 'completed'
     return true
   }), [filter, tasks])
+  const completedCount = useMemo(() => tasks.filter((task) => task.status === 'completed').length, [tasks])
+  const activeCount = tasks.length - completedCount
 
   async function saveTask(values) {
     if (editingTask) await update(editingTask.id, values)
@@ -91,6 +93,12 @@ export default function TasksPage() {
         </div>
         <button className="primary-button" type="button" onClick={openCreate}>+ Новая задача</button>
       </header>
+
+      <div className="tasks-summary" aria-label="Сводка задач">
+        <div className="tasks-summary-item"><span>Всего задач</span><strong>{tasks.length}</strong><i>▤</i></div>
+        <div className="tasks-summary-item is-active"><span>В процессе</span><strong>{activeCount}</strong><i>◷</i></div>
+        <div className="tasks-summary-item is-complete"><span>Выполнено</span><strong>{completedCount}</strong><i>✓</i></div>
+      </div>
 
       {showForm && (
         <TaskForm
