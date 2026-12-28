@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from models import NotificationPreferenceORM, ProjectORM, TaskORM, UserORM, TelegramAccountORM
@@ -143,6 +143,19 @@ async def _create_daily_summaries(session, preferences, linked_users, now):
             telegram_enabled=prefs["telegram_enabled"] and user_id in linked_users,
         )
     return created
+
+
+async def run_scheduled_jobs(engine, session_factory: async_sessionmaker):
+    """Serialize scheduled invocations across Vercel instances using a transaction lock."""
+    from telegram_service import run_telegram_delivery_cycle
+
+    async with engine.begin() as connection:
+        locked = await connection.scalar(text("SELECT pg_try_advisory_xact_lock(734291806)"))
+        if not locked:
+            return {"status": "already_running"}
+        created = await run_reminder_cycle(session_factory)
+        delivered = await run_telegram_delivery_cycle(session_factory)
+        return {"status": "completed", "created": created, "delivered": delivered}
 
 
 async def scheduler_loop(session_factory: async_sessionmaker, interval_seconds: int = 60):

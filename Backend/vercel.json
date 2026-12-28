@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/internal/scheduled-jobs",
+      "schedule": "* * * * *"
+    }
+  ]
+}

@@ -4,6 +4,18 @@ from typing import Any
 import bcrypt
 from datetime import datetime, timedelta, timezone
 
+
+def _jwt_key(kind: str) -> str:
+    config = settings.auth_jwt
+    value = config.private_key if kind == "private" else config.public_key
+    if value is not None:
+        pem = value.get_secret_value() if kind == "private" else value
+        return pem.replace("\\n", "\n")
+    if settings.on_vercel:
+        raise RuntimeError(f"JWT {kind} key environment variable is required")
+    path = config.private_key_path if kind == "private" else config.public_key_path
+    return path.read_text(encoding="utf-8")
+
 def encode_jwt(
     payload: dict[str, Any],
     private_key: str | None = None,
@@ -28,7 +40,7 @@ def encode_jwt(
         exp=expire,
         iat=now,
     )
-    signing_key = private_key or settings.auth_jwt.private_key_path.read_text()
+    signing_key = private_key or _jwt_key("private")
     signing_algorithm = algorithm or settings.auth_jwt.algorithm
     return jwt.encode(to_encode, signing_key, algorithm=signing_algorithm)
 
@@ -37,7 +49,7 @@ def decode_jwt(
     public_key: str | None = None,
     algorithm: str | None = None,
 ):
-    verification_key = public_key or settings.auth_jwt.public_key_path.read_text()
+    verification_key = public_key or _jwt_key("public")
     verification_algorithm = algorithm or settings.auth_jwt.algorithm
     return jwt.decode(
         encoded_token,

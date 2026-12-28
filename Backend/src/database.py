@@ -3,18 +3,19 @@ from collections.abc import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy import String
+from sqlalchemy.pool import NullPool
+import ssl
 from typing import Annotated
 from config import settings
 
 
+connect_args = {"server_settings": {"timezone": "UTC"}}
+if settings.database_ssl_enabled:
+    connect_args["ssl"] = ssl.create_default_context()
+
+pool_options = {"poolclass": NullPool} if settings.on_vercel else {"pool_size": 5, "max_overflow": 10}
 engine = create_async_engine(
-    url=settings.ASYNC_DATABASE_URL, # the url itself
-    echo=True, # log all the SQL statements
-    pool_size=5, # the number of connections
-    max_overflow=10, # the number extra connections that can be created after the pool is full
-    # The database stores application timestamps without a timezone. Pin the
-    # session timezone so server-generated timestamps use a stable UTC value.
-    connect_args={"server_settings": {"timezone": "UTC"}},
+    settings.ASYNC_DATABASE_URL, echo=False, connect_args=connect_args, **pool_options,
 )
 
 async_session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False) # It's session factory which is intended for getting async_session_maker() as session
