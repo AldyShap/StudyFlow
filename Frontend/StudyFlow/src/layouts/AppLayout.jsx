@@ -2,6 +2,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../features/auth/useAuth'
 import NotificationBell from '../features/notifications/NotificationBell'
 import { setThemePreference, useThemePreference } from '../features/theme/theme'
+import BrandLogo from '../components/BrandLogo'
 
 const navigation = [
   { group: 'Рабочее пространство', items: [
@@ -39,7 +40,9 @@ export default function AppLayout() {
   return (
     <div className="app-shell">
       <aside className="sidebar" aria-label="Основная навигация">
-        <NavLink className="brand" to="/">StudyFlow<span className="brand-caption">Личное пространство</span></NavLink>
+        <NavLink className="brand sidebar-brand" to="/" aria-label="StudyFlow">
+          <BrandLogo compactOnMobile /><span className="brand-caption">Личное пространство</span>
+        </NavLink>
         <nav className="nav-list">
           {navigation.map(({ group, items }) => (
             <div className="nav-group" key={group}>

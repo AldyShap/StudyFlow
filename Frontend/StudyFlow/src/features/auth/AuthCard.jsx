@@ -1,7 +1,9 @@
+import BrandLogo from '../../components/BrandLogo'
+
 export default function AuthCard({ title, description, children, footer }) {
   return (
     <section className="page-placeholder auth-card">
-      <p className="eyebrow">StudyFlow</p>
+      <div className="auth-brand" role="img" aria-label="StudyFlow"><BrandLogo /></div>
       <h1>{title}</h1>
       {description && <p className="muted auth-description">{description}</p>}
       {children}

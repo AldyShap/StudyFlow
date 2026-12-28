@@ -1,0 +1,20 @@
+.brand-logo { display: block; min-width: 0; }
+.brand-logo img { display: block; max-width: 100%; height: auto; object-fit: contain; }
+.brand-logo .brand-logo-dark, .brand-logo .brand-logo-icon { display: none; }
+:root[data-theme="dark"] .brand-logo .brand-logo-light { display: none; }
+:root[data-theme="dark"] .brand-logo .brand-logo-dark { display: block; }
+
+.sidebar-brand { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; width: 100%; }
+.sidebar-brand::before { display: none; }
+.sidebar-brand .brand-logo { width: 100%; }
+.sidebar-brand .brand-caption { font-size: .66rem; }
+.auth-brand { width: min(100%, 15rem); margin-bottom: 1.4rem; }
+
+@media (max-width: 760px) {
+  .sidebar-brand { width: fit-content; padding: .1rem .25rem; }
+  .sidebar-brand .brand-logo { width: 2.4rem; }
+  .brand-logo.brand-logo-responsive .brand-logo-light,
+  :root[data-theme="dark"] .brand-logo-responsive .brand-logo-dark,
+  .sidebar-brand .brand-caption { display: none; }
+  .brand-logo.brand-logo-responsive .brand-logo-icon { display: block; }
+}
