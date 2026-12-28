@@ -1,7 +1,9 @@
-from fastapi import APIRouter, status, Query, Path, HTTPException
+from fastapi import APIRouter, status, Query, Path, HTTPException, Header
 from depencies import userDep, SessionDep
 
 from sqlalchemy import select, and_, delete, update, func
+from sqlalchemy.exc import IntegrityError
+from uuid import UUID
 from models import GraphRelationshipORM, NoteORM, NodeLinkORM
 from schemas import NoteCreate, NoteUpdate
 
@@ -37,7 +39,9 @@ async def sync_note_links(session, note_id: int, content: str, user_id: int):
                 NoteORM.user_id == user_id
             )
         )
-        linked_note = (await session.execute(linked_note_stmt)).scalar_one_or_none()
+        matches = (await session.execute(linked_note_stmt.order_by(NoteORM.id).limit(2))).scalars().all()
+        # Titles are not unique. An ambiguous link cannot identify a target safely.
+        linked_note = matches[0] if len(matches) == 1 else None
 
         if linked_note and linked_note.id != note_id:
             node_link = NodeLinkORM(
@@ -45,6 +49,14 @@ async def sync_note_links(session, note_id: int, content: str, user_id: int):
                 target_note_id=linked_note.id
             )
             session.add(node_link)
+            existing = await session.scalar(select(GraphRelationshipORM.id).where(
+                GraphRelationshipORM.user_id == user_id,
+                GraphRelationshipORM.source_note_id == note_id,
+                GraphRelationshipORM.target_note_id == linked_note.id,
+                GraphRelationshipORM.relationship_type == "references",
+            ))
+            if existing is not None:
+                continue
             session.add(GraphRelationshipORM(
                 user_id=user_id,
                 source_note_id=note_id,
@@ -61,20 +73,41 @@ router = APIRouter(prefix="/notes", tags=["Notes"])
 async def create_note(
     user: userDep,
     session: SessionDep,
-    note: NoteCreate
+    note: NoteCreate,
+    creation_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
 ):
+    user_id = user.id
+
+    async def existing_note():
+        if creation_key is None:
+            return None
+        return await session.scalar(select(NoteORM).where(
+            NoteORM.user_id == user_id, NoteORM.creation_key == creation_key,
+        ))
+
+    existing = await existing_note()
+    if existing is not None:
+        return {"message": "Note and node link created successfully!", "note": existing}
+
     new_note = NoteORM(
         title=note.title,
         content=note.content,
-        user_id=user.id
+        user_id=user_id,
+        creation_key=creation_key,
     )
 
     session.add(new_note)
-    await session.commit()
-    await session.refresh(new_note)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        existing = await existing_note()
+        if existing is None:
+            raise
+        return {"message": "Note and node link created successfully!", "note": existing}
 
     # Используем универсальную функцию синхронизации
-    await sync_note_links(session, new_note.id, new_note.content, user.id)
+    await sync_note_links(session, new_note.id, new_note.content, user_id)
     await session.commit()
 
     return {

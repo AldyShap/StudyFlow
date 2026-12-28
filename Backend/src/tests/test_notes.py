@@ -1,6 +1,50 @@
 import pytest
+from uuid import uuid4
+from sqlalchemy import func
 from sqlalchemy import select
 from models import NodeLinkORM
+from models import GraphRelationshipORM, NoteORM
+
+
+@pytest.mark.asyncio
+async def test_note_creation_retries_return_the_same_note(session, auth_client):
+    headers = {"Idempotency-Key": str(uuid4())}
+    first = await auth_client.post("/notes/", headers=headers, json={"title": "First", "content": "Original"})
+    retry = await auth_client.post("/notes/", headers=headers, json={"title": "Changed", "content": "New"})
+    assert first.status_code == retry.status_code == 201
+    assert first.json()["note"]["id"] == retry.json()["note"]["id"]
+    assert retry.json()["note"]["content"] == "Original"
+    assert await session.scalar(select(func.count()).select_from(NoteORM)) == 1
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_wikilinks_do_not_create_relationships(session, auth_client):
+    for _ in range(2):
+        response = await auth_client.post("/notes/", json={"title": "Duplicate", "content": ""})
+        assert response.status_code == 201
+    source = await auth_client.post("/notes/", json={"title": "Source", "content": "[[Duplicate]]"})
+    assert source.status_code == 201
+    source_id = source.json()["note"]["id"]
+    links = (await session.execute(select(NodeLinkORM).where(NodeLinkORM.source_note_id == source_id))).scalars().all()
+    assert not links
+
+
+@pytest.mark.asyncio
+async def test_wikilink_preserves_existing_explicit_relationship(session, auth_client):
+    target = await auth_client.post("/notes/", json={"title": "Target", "content": ""})
+    source = await auth_client.post("/notes/", json={"title": "Source", "content": ""})
+    target_id, source_id = target.json()["note"]["id"], source.json()["note"]["id"]
+    relationship = await auth_client.post("/graph/relationships", json={
+        "source_type": "note", "source_id": source_id, "target_type": "note",
+        "target_id": target_id, "relationship_type": "references",
+    })
+    assert relationship.status_code == 201
+    updated = await auth_client.patch(f"/notes/{source_id}", json={"content": "[[Target]] [[Target]]"})
+    assert updated.status_code == 200
+    rows = (await session.execute(select(GraphRelationshipORM).where(
+        GraphRelationshipORM.source_note_id == source_id, GraphRelationshipORM.target_note_id == target_id,
+    ))).scalars().all()
+    assert len(rows) == 1 and rows[0].origin == "user"
 
 @pytest.mark.asyncio
 async def test_create_note_with_wiki_links(session, auth_client):

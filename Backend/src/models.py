@@ -1,5 +1,6 @@
 from sqlalchemy.orm import mapped_column, Mapped, relationship
-from sqlalchemy import ForeignKey, func, String, Enum as PgEnum, Text, CheckConstraint, Index, JSON, Time, BigInteger, UniqueConstraint, ForeignKeyConstraint, Computed
+from sqlalchemy import ForeignKey, func, String, Enum as PgEnum, Text, CheckConstraint, Index, JSON, Time, BigInteger, UniqueConstraint, ForeignKeyConstraint, Computed, Uuid
+from uuid import UUID
 from database import Base, u_50
 from typing import Optional, Annotated
 from datetime import date, datetime, time
@@ -78,11 +79,13 @@ class MonthGoalORM(Base):
 # belong to its user, even when writes bypass the API service.
 class NoteORM(Base):
     __tablename__ = "notes"
+    __table_args__ = (UniqueConstraint("user_id", "creation_key", name="uq_notes_user_creation_key"),)
 
     id: Mapped[primary_id]
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(String(255))
     content: Mapped[Optional[str]]
+    creation_key: Mapped[Optional[UUID]] = mapped_column(Uuid(as_uuid=True), nullable=True)
     created_at: Mapped[created_type]
     updated_at: Mapped[updated_type]
 
