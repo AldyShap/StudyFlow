@@ -15,7 +15,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    include: ['src/features/graph/**/*.test.jsx', 'src/pages/NotesPage.test.jsx'],
+    include: ['src/features/graph/**/*.test.jsx', 'src/features/notes/**/*.test.js', 'src/features/theme/**/*.test.js', 'src/pages/NotesPage.test.jsx'],
     restoreMocks: true,
   },
 })

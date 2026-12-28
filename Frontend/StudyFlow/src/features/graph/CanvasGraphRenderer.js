@@ -1,4 +1,4 @@
-import { EDGE_STYLES, NODE_STYLES } from './graphStyles'
+import { EDGE_STYLES, NODE_STYLES, getGraphPalette } from './graphStyles'
 
 const NODE_RADIUS = 18
 const DASH_PATTERNS = Object.fromEntries(Object.entries(EDGE_STYLES).map(([type, style]) => [
@@ -43,6 +43,7 @@ export function drawCanvasGraph(canvas, {
   if (!canvas) return
   const context = canvas.getContext('2d')
   if (!context) return
+  const palette = getGraphPalette()
   const drawMetrics = typeof window === 'undefined' ? null : window.__GRAPH_DRAW_METRICS__
   const drawStartedAt = drawMetrics ? performance.now() : 0
   canvas.dataset.renderedFrame = String(Number(canvas.dataset.renderedFrame || 0) + 1)
@@ -85,9 +86,9 @@ export function drawCanvasGraph(canvas, {
     context.beginPath()
     context.moveTo(source.x, source.y)
     context.lineTo(target.x, target.y)
-    context.strokeStyle = style.color
-    context.lineWidth = active ? 1.8 : 1
-    context.globalAlpha = active ? 0.75 : 0.12
+    context.strokeStyle = palette?.edges[edge.type] ?? style.color
+    context.lineWidth = active ? 2 : 1.2
+    context.globalAlpha = active ? 0.85 : 0.32
     context.setLineDash(DASH_PATTERNS[edge.type] ?? [])
     context.stroke()
     if (edge.directed) {
@@ -99,7 +100,7 @@ export function drawCanvasGraph(canvas, {
       context.lineTo(tipX - 8 * Math.cos(angle - Math.PI / 6), tipY - 8 * Math.sin(angle - Math.PI / 6))
       context.lineTo(tipX - 8 * Math.cos(angle + Math.PI / 6), tipY - 8 * Math.sin(angle + Math.PI / 6))
       context.closePath()
-      context.fillStyle = style.color
+      context.fillStyle = palette?.edges[edge.type] ?? style.color
       context.fill()
     }
   }
@@ -126,19 +127,19 @@ export function drawCanvasGraph(canvas, {
     const selected = node.id === selectedNodeId
     const isHovered = node.id === hoveredNodeId
     const connected = !selectedNodeId || connectedIds.has(node.id)
-    context.globalAlpha = connected ? 1 : 0.28
+    context.globalAlpha = connected ? 1 : 0.58
     if (selected) {
       context.beginPath()
       context.arc(position.x, position.y, 25, 0, Math.PI * 2)
-      context.fillStyle = style.color
+      context.fillStyle = palette?.nodes[node.type] ?? style.color
       context.globalAlpha = 0.16
       context.fill()
       context.globalAlpha = 1
     }
     traceNode(context, node, position.x, position.y, NODE_RADIUS)
-    context.fillStyle = style.color
+    context.fillStyle = palette?.nodes[node.type] ?? style.color
     context.fill()
-    context.strokeStyle = selected ? '#fff' : 'rgb(255 255 255 / 16%)'
+    context.strokeStyle = selected ? '#fff' : 'rgb(255 255 255 / 45%)'
     context.lineWidth = selected ? 2.5 : 1
     context.stroke()
     if (nodeIndex % labelStep !== 0 && !selected && !isHovered) {
@@ -147,21 +148,21 @@ export function drawCanvasGraph(canvas, {
     }
     const title = node.title || 'Без названия'
     const label = title.length > 20 ? `${title.slice(0, 19)}…` : title
-    context.font = `550 ${10 / transform.k}px system-ui, sans-serif`
+    context.font = `${selected ? 700 : 600} ${12 / transform.k}px system-ui, sans-serif`
     context.textBaseline = 'middle'
     context.lineWidth = 3
-    context.strokeStyle = '#17181c'
+    context.strokeStyle = '#171b24'
     context.lineJoin = 'round'
     const labelX = position.x + 25
     const availableWidth = Math.max(0, Math.min(180 / transform.k, (width - transform.x) / transform.k - labelX - 8))
     const fittedLabel = fitCanvasLabel(context, label, availableWidth)
     context.strokeText(fittedLabel, labelX, position.y + 4)
-    context.fillStyle = '#e6e6ea'
+    context.fillStyle = selected || isHovered ? '#ffffff' : '#e4e8f2'
     context.fillText(fittedLabel, labelX, position.y + 4)
     if (isHovered) {
       context.beginPath()
       context.arc(position.x, position.y, 25, 0, Math.PI * 2)
-      context.strokeStyle = style.color
+      context.strokeStyle = palette?.nodes[node.type] ?? style.color
       context.lineWidth = 2 / transform.k
       context.globalAlpha = 0.95
       context.stroke()

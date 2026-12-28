@@ -46,6 +46,7 @@ function GraphInspector({ node, hiddenByFilters = false, onOpen, details, detail
 
   return (
     <aside className="graph-inspector" aria-label="Информация об элементе">
+      <p className="graph-inspector-selection">Выбранный элемент</p>
       <div className={`graph-inspector-type type-${node.type}`}>
         <span aria-hidden="true">{node.type === 'note' ? '▤' : node.type === 'project' ? '▧' : node.type === 'task' ? '◇' : '⬡'}</span>
         {TYPE_LABELS[node.type] ?? 'Элемент'}

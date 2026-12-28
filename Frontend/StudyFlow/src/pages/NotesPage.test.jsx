@@ -1,64 +1,98 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 
 vi.mock('../features/notes/notesApi', () => ({
   getNotes: vi.fn(), createNote: vi.fn(), updateNote: vi.fn(), deleteNote: vi.fn(),
 }))
+vi.mock('../features/graph/graphApi', () => ({ getGraphNodeDetails: vi.fn() }))
 
 import { createNote, deleteNote, getNotes, updateNote } from '../features/notes/notesApi'
+import { getGraphNodeDetails } from '../features/graph/graphApi'
 import NotesPage from './NotesPage'
 
-const note = { id: 7, title: 'Algebra', content: 'Linear equations', created_at: '2026-12-01T10:00:00', updated_at: '2026-12-01T10:00:00' }
-const renderPage = () => render(<MemoryRouter><NotesPage /></MemoryRouter>)
+const first = { id: 7, title: 'Algebra', content: 'Linear equations' }
+const second = { id: 8, title: 'Biology', content: 'Cells' }
+function renderPage() {
+  const router = createMemoryRouter([{ path: '/notes', element: <NotesPage /> }, { path: '/other', element: <p>Other page</p> }], { initialEntries: ['/notes?note=7'] })
+  render(<RouterProvider router={router} />)
+  return router
+}
 
-describe('NotesPage', () => {
-  afterEach(() => cleanup())
-
+describe('Notes workspace', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     vi.stubGlobal('confirm', vi.fn(() => true))
-    getNotes.mockResolvedValue([note])
+    getNotes.mockResolvedValue([first, second])
+    getGraphNodeDetails.mockResolvedValue({ related_nodes: [] })
+    updateNote.mockResolvedValue({})
   })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-  it('creates and displays a note through the API', async () => {
-    createNote.mockResolvedValue({ note: { ...note, id: 8, title: 'Biology', content: 'Cells' } })
+  it('creates once and edits the created note', async () => {
+    createNote.mockResolvedValue({ note: { id: 9, title: 'New', content: '' } })
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: /создать заметку/i }))
-    fireEvent.change(screen.getByLabelText('Заголовок'), { target: { value: 'Biology' } })
-    fireEvent.change(screen.getByLabelText('Содержимое'), { target: { value: 'Cells' } })
+    await waitFor(() => expect(screen.getByLabelText('Заголовок').value).toBe(''))
+    fireEvent.change(screen.getByLabelText('Заголовок'), { target: { value: 'New' } })
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
-    await screen.findByRole('heading', { name: 'Biology' })
-    expect(createNote).toHaveBeenCalledWith({ title: 'Biology', content: 'Cells' })
+    await waitFor(() => expect(createNote).toHaveBeenCalledTimes(1))
+    await screen.findByRole('button', { name: 'New' })
+    fireEvent.change(screen.getByLabelText('Содержимое'), { target: { value: 'Body' } })
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(updateNote).toHaveBeenCalledWith(9, { title: 'New', content: 'Body' }))
   })
 
-  it('edits a note through the API and shows the saved content', async () => {
-    updateNote.mockResolvedValue({})
+  it('debounces edits and retains a failed draft for retry', async () => {
+    updateNote.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({})
     renderPage()
-    fireEvent.click(await screen.findByText('Algebra'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Редактировать' }))
-    fireEvent.change(screen.getByLabelText('Заголовок'), { target: { value: 'Algebra II' } })
-    fireEvent.change(screen.getByLabelText('Содержимое'), { target: { value: 'Quadratics' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
-    await screen.findByRole('heading', { name: 'Algebra II' })
-    expect(updateNote).toHaveBeenCalledWith(7, { title: 'Algebra II', content: 'Quadratics' })
+    const input = await screen.findByLabelText('Содержимое')
+    fireEvent.change(input, { target: { value: 'Changed' } })
+    expect(screen.getByRole('status').textContent).toBe('Unsaved changes')
+    await screen.findByText('Save failed', {}, { timeout: 2500 })
+    expect(input.value).toBe('Changed')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByText('Saved')
+    expect(updateNote).toHaveBeenCalledTimes(2)
   })
 
-  it('deletes the selected note after confirmation', async () => {
+  it('saves before switching and deletes after confirmation', async () => {
     deleteNote.mockResolvedValue({})
     renderPage()
-    fireEvent.click(await screen.findByText('Algebra'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Удалить' }))
-    await waitFor(() => expect(deleteNote).toHaveBeenCalledWith(7))
-    expect(await screen.findByText('Заметок пока нет')).toBeTruthy()
+    fireEvent.change(await screen.findByLabelText('Содержимое'), { target: { value: 'New content' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Biology' }))
+    await waitFor(() => expect(screen.getByLabelText('Содержимое').value).toBe('Cells'))
+    expect(updateNote).toHaveBeenCalledWith(7, { title: 'Algebra', content: 'New content' })
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(deleteNote).toHaveBeenCalledWith(8))
+    await waitFor(() => expect(screen.getByLabelText('Заголовок').value).toBe('Algebra'))
   })
 
-  it('shows API errors and the empty list state', async () => {
-    getNotes.mockRejectedValueOnce(new Error('offline'))
+  it('filters wikilinks and inserts at the cursor with keyboard selection', async () => {
+    renderPage()
+    const input = await screen.findByLabelText('Содержимое')
+    fireEvent.change(input, { target: { value: 'Read [[Bio after', selectionStart: 10 } })
+    expect(screen.getByRole('option', { name: 'Biology' })).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input.value).toBe('Read [[Biology]] after')
+  })
+
+  it('keeps navigation blocked when saving fails', async () => {
+    updateNote.mockRejectedValue(new Error('offline'))
+    const router = renderPage()
+    fireEvent.change(await screen.findByLabelText('Содержимое'), { target: { value: 'Unsaved' } })
+    await router.navigate('/other')
+    await screen.findByText('Save failed')
+    expect(router.state.location.pathname).toBe('/notes')
+    expect(screen.getByLabelText('Содержимое').value).toBe('Unsaved')
+  })
+
+  it('shows load errors and retries', async () => {
+    getNotes.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
     renderPage()
     expect((await screen.findByRole('alert')).textContent).toContain('offline')
-    getNotes.mockResolvedValueOnce([])
-    fireEvent.click(screen.getByRole('button', { name: 'Попробовать снова' }))
-    expect(await screen.findByText('Заметок пока нет')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await screen.findByText('Заметок пока нет.')
   })
 })

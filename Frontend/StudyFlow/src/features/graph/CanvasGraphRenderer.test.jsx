@@ -130,7 +130,7 @@ describe('Canvas graph renderer', () => {
     })
 
     expect(context.fillText.mock.calls.length).toBeLessThanOrEqual(122)
-    expect(context.font).toBe('550 5px system-ui, sans-serif')
+    expect(context.font).toBe('700 6px system-ui, sans-serif')
     expect(context.fillText).toHaveBeenCalledWith(expect.stringContaining('998'), expect.any(Number), 104)
     expect(context.fillText).toHaveBeenCalledWith(expect.stringContaining('999'), expect.any(Number), 104)
   })

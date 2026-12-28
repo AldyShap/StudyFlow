@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../features/auth/useAuth'
 import NotificationBell from '../features/notifications/NotificationBell'
+import { setThemePreference, useThemePreference } from '../features/theme/theme'
 
 const navigation = [
   { group: 'Рабочее пространство', items: [
@@ -25,8 +26,15 @@ const routeTitles = {
 
 export default function AppLayout() {
   const { user, logout } = useAuth()
+  const theme = useThemePreference()
   const location = useLocation()
   const pageTitle = routeTitles[location.pathname] ?? (location.pathname.startsWith('/projects/') ? 'Проект' : 'StudyFlow')
+
+  async function handleLogout() {
+    const request = { pending: Promise.resolve(true) }
+    window.dispatchEvent(new CustomEvent('studyflow:before-logout', { detail: request }))
+    if (await request.pending) logout()
+  }
 
   return (
     <div className="app-shell">
@@ -46,13 +54,15 @@ export default function AppLayout() {
         </nav>
         <div className="sidebar-account">
           <span className="muted">{user?.username}</span>
-          <button className="secondary-button" type="button" onClick={logout}>Выйти</button>
+          <button className="secondary-button" type="button" onClick={handleLogout}>Выйти</button>
         </div>
       </aside>
       <main className="main-content">
         <div className="app-topbar">
           <div className="topbar-breadcrumb"><span>StudyFlow</span><i>/</i><strong>{pageTitle}</strong></div>
-          <div className="topbar-actions"><NotificationBell /><span className="topbar-user">{user?.username}</span><span className="topbar-avatar" aria-hidden="true">{user?.username?.trim()?.slice(0, 1)?.toLocaleUpperCase() || 'S'}</span></div>
+          <div className="topbar-actions"><select className="theme-select" aria-label="Тема оформления" value={theme} onChange={(event) => setThemePreference(event.target.value)}>
+            <option value="light">Светлая</option><option value="dark">Тёмная</option><option value="system">Системная</option>
+          </select><NotificationBell /><span className="topbar-user">{user?.username}</span><span className="topbar-avatar" aria-hidden="true">{user?.username?.trim()?.slice(0, 1)?.toLocaleUpperCase() || 'S'}</span></div>
         </div>
         <Outlet />
       </main>

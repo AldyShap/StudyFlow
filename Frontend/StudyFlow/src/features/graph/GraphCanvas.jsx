@@ -507,8 +507,8 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
               const active = !selectedNodeId || edge.source === selectedNodeId || edge.target === selectedNodeId
               return (
                 <line key={edge.id} ref={edgeRefCallbacks.get(String(edge.id))}
-                  stroke={style.color} strokeDasharray={style.dash} strokeWidth={active ? 1.8 : 1}
-                  opacity={active ? 0.75 : 0.12} markerEnd={edge.directed ? 'url(#graph-arrow)' : undefined}
+                  stroke={`var(--graph-edge-${edge.type}, ${style.color})`} strokeDasharray={style.dash} strokeWidth={active ? 2 : 1.2}
+                  opacity={active ? 0.85 : 0.32} markerEnd={edge.directed ? 'url(#graph-arrow)' : undefined}
                   data-edge-type={edge.type} />
               )
             })}
@@ -542,7 +542,7 @@ const GraphCanvas = memo(forwardRef(function GraphCanvas(props, ref) {
                   onPointerLeave={clearHoveredNode}
                 >
                   <circle className="graph-node-halo" r="25" fill={style.color} />
-                  <NodeShape type={node.type} color={style.color} />
+                  <NodeShape type={node.type} color={`var(--graph-node-${node.type}, ${style.color})`} />
                   <text x="25" y="4" className="graph-node-label">{shortTitle(title)}</text>
                   <title>{`${style.label}: ${title}`}</title>
                 </g>

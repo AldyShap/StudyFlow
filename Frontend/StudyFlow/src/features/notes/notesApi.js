@@ -5,8 +5,9 @@ export async function getNotes({ signal } = {}) {
   return Array.isArray(result?.matched_notes) ? result.matched_notes : []
 }
 
-export function createNote(note) {
-  return apiRequest('/notes/', { method: 'POST', body: JSON.stringify(note) })
+export function createNote(note, creationKey) {
+  return apiRequest('/notes/', { method: 'POST', body: JSON.stringify(note),
+    headers: creationKey ? { 'Idempotency-Key': creationKey } : undefined })
 }
 
 export function updateNote(id, note) {

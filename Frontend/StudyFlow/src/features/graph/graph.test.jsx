@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRef } from 'react'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, createMemoryRouter, RouterProvider } from 'react-router-dom'
 import GraphCanvas from './GraphCanvas'
 import GraphInspector from './GraphInspector'
 import GraphLoadState from './GraphLoadState'
@@ -18,7 +18,7 @@ vi.mock('./graphApi', () => ({
   getGraphNodeDetails: vi.fn(),
 }))
 vi.mock('../projects/projectsApi', () => ({ getProjectProgress: vi.fn() }))
-vi.mock('../notes/notesApi', () => ({ getNotes: vi.fn() }))
+vi.mock('../notes/notesApi', () => ({ getNotes: vi.fn(), createNote: vi.fn(), updateNote: vi.fn(), deleteNote: vi.fn() }))
 
 import { getGraphEdgesPage, getGraphNodeDetails, getGraphPage } from './graphApi'
 import { useGraphData } from './useGraphData'
@@ -604,19 +604,16 @@ describe('Knowledge Graph frontend', () => {
     const noteNode = { ...node, id: 'note:7', type: 'note', title: 'Source note', navigation_target: '/notes?note=7' }
     getGraphPage.mockResolvedValueOnce({ ...loadedPage, nodes: [noteNode] })
     getNotes.mockResolvedValueOnce([{ id: 7, title: 'Source note', content: 'Body with [[Target note]]', created_at: '2026-11-30T12:00:00' }])
-    render(
-      <MemoryRouter initialEntries={['/notes/graph']}>
-        <Routes>
-          <Route path="/notes/graph" element={<SvgGraphPage />} />
-          <Route path="/notes" element={<NotesPage />} />
-        </Routes>
-      </MemoryRouter>,
-    )
+    const router = createMemoryRouter([
+      { path: '/notes/graph', element: <SvgGraphPage /> },
+      { path: '/notes', element: <NotesPage /> },
+    ], { initialEntries: ['/notes/graph'] })
+    render(<RouterProvider router={router} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Заметка: Source note' }))
     await waitFor(() => expect(getGraphNodeDetails).toHaveBeenCalledWith('note:7', expect.anything()))
     fireEvent.click(screen.getByRole('button', { name: /Открыть элемент/ }))
-    expect(await screen.findByRole('heading', { name: 'Source note' })).toBeTruthy()
-    expect(screen.getByText('Body with [[Target note]]', { selector: 'p' })).toBeTruthy()
+    expect(await screen.findByDisplayValue('Source note')).toBeTruthy()
+    expect(screen.getByDisplayValue('Body with [[Target note]]')).toBeTruthy()
   })
 
   it('accumulates nodes and all edge pages while retaining dangling edges until their endpoint loads', async () => {
