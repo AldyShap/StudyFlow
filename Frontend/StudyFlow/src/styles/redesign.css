@@ -82,7 +82,7 @@ body {
 .topbar-actions { display: flex; align-items: center; gap: .8rem; }
 .topbar-user { color: #696d85; font-size: .78rem; }
 .topbar-avatar { display: grid; width: 2rem; height: 2rem; place-items: center; border: 1px solid #dedbf5; border-radius: 50%; background: #efedff; color: #6553c8; font-size: .78rem; font-weight: 750; }
-.app-topbar .notification-bell, .app-topbar button { display: grid; min-width: 2.2rem; min-height: 2.2rem; place-items: center; border: 1px solid #e4e4ee; border-radius: .7rem; background: #fff; color: #696d85; }
+.app-topbar .notification-bell { display: grid; min-width: 2.2rem; min-height: 2.2rem; place-items: center; border: 1px solid var(--color-border); border-radius: .7rem; background: var(--color-surface); color: var(--color-muted); }
 
 .primary-button, .secondary-button, .dashboard-create-button,
 .task-filter, .analytics-tabs button, .graph-toolbar-button, .graph-icon-button {
@@ -317,8 +317,9 @@ body {
   .app-topbar { position: static; min-height: 3.6rem; margin: 0 -1rem 1.15rem; padding: 0 1rem; }
   .topbar-user { display: none; }
   .nav-group-label { display: none; }
-  .nav-list { gap: .25rem; }
-  .nav-group { display: flex; gap: .25rem; }
+  .nav-list { gap: .5rem; min-width: 0; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  .nav-group { display: flex; flex: 0 0 auto; gap: .5rem; }
+  .nav-link { flex: 0 0 auto; white-space: nowrap; }
   .nav-icon { display: none; }
   .tasks-header, .projects-header, .dashboard-header, .analytics-header, .notes-page-header, .knowledge-graph-header { align-items: flex-start; flex-direction: column; }
   .dashboard-header-actions { width: 100%; justify-content: space-between; }
@@ -442,7 +443,7 @@ body {
 .notes-card small { color: #70758b; }
 
 :where(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 3px solid rgb(105 87 217 / 48%); outline-offset: 2px; }
-.app-topbar button:hover:not(:disabled), .task-card-actions button:hover:not(:disabled), .project-card-actions button:hover:not(:disabled) { box-shadow: 0 3px 10px rgb(49 48 89 / 9%); }
+.app-topbar .notification-bell:hover, .task-card-actions button:hover:not(:disabled), .project-card-actions button:hover:not(:disabled) { box-shadow: 0 3px 10px rgb(49 48 89 / 9%); }
 .tasks-state, .month-goals-state, .notes-page-state { color: #626780; }
 .tasks-state h2, .month-goals-state h2, .notes-page-state h2 { color: #30304f; }
 .task-error, .notes-form-error, .analytics-inline-error { color: #9f3f4d; }

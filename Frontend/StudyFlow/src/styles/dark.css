@@ -133,7 +133,7 @@
     background: rgb(44 48 64 / 1);
     color: rgb(170 160 225 / 1)
 }
-:where([data-theme="dark"]) .app-topbar .notification-bell, :where([data-theme="dark"]) .app-topbar button {
+:where([data-theme="dark"]) .app-topbar .notification-bell {
     border: 1px solid rgb(65 70 89 / 1);
     background: rgb(34 37 50 / 1);
     color: rgb(180 185 205 / 1)
